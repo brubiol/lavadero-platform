@@ -56,6 +56,13 @@ type AuthPayload = {
   user: AuthUser
 }
 
+type DemoAccount = { role: AuthRole; username: string; password: string }
+
+type InstanceInfo = {
+  demo: boolean
+  demoAccounts: DemoAccount[]
+}
+
 type Employee = {
   id: number
   fullName: string
@@ -1061,6 +1068,40 @@ function useAuth() {
   return context
 }
 
+// Public, no token: decides whether this copy is the public demo.
+function useInstanceInfo() {
+  return useQuery({
+    queryKey: ['instance-info'],
+    queryFn: async (): Promise<InstanceInfo> => {
+      const response = await fetch('/api/v1/public/instance-info')
+      if (!response.ok) return { demo: false, demoAccounts: [] }
+      return response.json()
+    },
+    staleTime: Infinity,
+    retry: false,
+  })
+}
+
+function DemoBanner() {
+  return (
+    <div className="tl-banner warn mb-4" role="status" data-testid="demo-banner">
+      <div className="b-body">
+        <div className="b-title">Demo con datos ficticios</div>
+        <div className="b-text">
+          Negocio, empleados y clientes son inventados. Puedes crear, editar y cerrar lo que quieras: todo se reinicia cada noche.
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const DEMO_ROLE_LABEL: Record<AuthRole, string> = {
+  DUENO: 'Dueño',
+  GERENTE: 'Gerente',
+  OPERADOR: 'Operador',
+  ADMIN: 'Admin',
+}
+
 const ROUTE_META: Record<string, { title: string; section: string }> = {
   '/':              { title: 'Dashboard',     section: 'Operación' },
   '/tickets/nuevo': { title: 'Nuevo ticket',  section: 'Operación' },
@@ -1088,6 +1129,7 @@ function routeMeta(pathname: string) {
 function AppShell() {
   const { auth, logout } = useAuth()
   const location = useLocation()
+  const instanceInfo = useInstanceInfo()
   const isOwner = auth?.user.role === 'DUENO' || auth?.user.role === 'ADMIN'
   const flaggedCount = useQuery({
     queryKey: ['audit-events', 'flagged'],
@@ -1149,6 +1191,7 @@ function AppShell() {
       <MobileTopbar userName={auth.user.fullName} pageTitle={meta.title} />
 
       <main key={location.pathname} className="tl-page px-4 pb-24 lg:px-6 lg:pb-8">
+        {instanceInfo.data?.demo && <DemoBanner />}
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/tickets/nuevo" element={<NewTicketScreen />} />
@@ -1180,18 +1223,25 @@ function LoginScreen() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const instanceInfo = useInstanceInfo()
+  const isDemo = Boolean(instanceInfo.data?.demo)
+  const demoAccounts = instanceInfo.data?.demoAccounts ?? []
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const attemptLogin = async (user: string, pass: string) => {
     setError(null)
     setLoading(true)
     try {
-      await login(username, password)
+      await login(user, pass)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo iniciar sesion')
     } finally {
       setLoading(false)
     }
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    await attemptLogin(username, password)
   }
 
   return (
@@ -1264,6 +1314,8 @@ function LoginScreen() {
               <p className="mt-1 text-[13px] text-ink-500">Inicia sesión para continuar la operación.</p>
             </div>
 
+            {isDemo && <DemoBanner />}
+
             <form className="space-y-4" onSubmit={submit} data-testid="login-form">
               <Field label="Usuario">
                 <input
@@ -1292,15 +1344,33 @@ function LoginScreen() {
 
             <div className="my-6 flex items-center gap-3 text-[11px] text-ink-400">
               <div className="h-px flex-1 bg-border-soft" />
-              <span className="font-semibold uppercase tracking-wider">roles disponibles</span>
+              <span className="font-semibold uppercase tracking-wider">
+                {demoAccounts.length > 0 ? 'entrar a la demo como' : 'roles disponibles'}
+              </span>
               <div className="h-px flex-1 bg-border-soft" />
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Pill tone="gray">OPERADOR</Pill>
-              <Pill tone="purple">GERENTE</Pill>
-              <Pill tone="good">DUEÑO</Pill>
-            </div>
+            {demoAccounts.length > 0 ? (
+              <div className="grid grid-cols-3 gap-2" data-testid="demo-logins">
+                {demoAccounts.map((account) => (
+                  <Button
+                    key={account.username}
+                    kind="secondary"
+                    disabled={loading}
+                    onClick={() => void attemptLogin(account.username, account.password)}
+                    testId={`demo-login-${account.role.toLowerCase()}`}
+                  >
+                    {DEMO_ROLE_LABEL[account.role]}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Pill tone="gray">OPERADOR</Pill>
+                <Pill tone="purple">GERENTE</Pill>
+                <Pill tone="good">DUEÑO</Pill>
+              </div>
+            )}
           </div>
         </div>
       </div>

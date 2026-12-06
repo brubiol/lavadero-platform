@@ -9,7 +9,7 @@ How to learn this project well enough to defend it in a technical interview. Rea
 ## 1. Pitches
 
 **30 seconds**
-> "I built the operations system for my family's car wash in Reynosa. It replaces paper and Excel for ticketing, cash counts, weekly payroll and inventory. It's a Spring Boot 3 / Java 21 monolith on PostgreSQL with a React front end. The interesting parts are that every money flow is an append-only ledger, prices and permissions are decided on the server, and the cash count at the end of every shift reconciles to the peso. There are 192 integration tests against real Postgres, and it deploys through GitHub Actions to a free Oracle Cloud VM."
+> "I built the operations system for my family's car wash in Reynosa. It replaces paper and Excel for ticketing, cash counts, weekly payroll and inventory. It's a Spring Boot 3 / Java 21 monolith on PostgreSQL with a React front end. The interesting parts are that every money flow is an append-only ledger, prices and permissions are decided on the server, and the cash count at the end of every shift reconciles to the peso. There are 192 integration tests against real Postgres, and it deploys through GitHub Actions to a single AWS EC2 server."
 
 **2 minutes:** add one deep example. Use the **corte**: show the expected-cash formula, the required reason when cash is short, and how Vigilancia rolls shortages up per cashier.
 
@@ -28,7 +28,7 @@ How to learn this project well enough to defend it in a technical interview. Rea
 | Tests | 192 integration tests in 30 classes (Testcontainers) + 9 Playwright specs |
 | Access / refresh token | 8 hours / 14 days |
 | Build time | about 5 weeks, May–June 2026 |
-| Hosting cost | $0/month |
+| Hosting | one AWS EC2 `t4g.medium` (ARM), no managed services |
 
 ---
 
@@ -153,7 +153,7 @@ TanStack Query (caching, invalidation after mutations) for server state, and Rea
 ## 9. DevOps questions
 
 **How is it deployed?**
-GitHub Actions runs backend tests and e2e on every PR. On `main` it also builds multi-arch images (amd64 + arm64) to GHCR, deploys over SSH and gates the deploy on container health checks. Production is a free Oracle Cloud ARM VM: Caddy handles TLS and routing, and each business gets an isolated Postgres + API + web stack. Nightly `pg_dump` backups go off-site.
+GitHub Actions runs backend tests and e2e on every PR. On `main` it also builds multi-arch images (amd64 + arm64) to GHCR, deploys over SSH and gates the deploy on container health checks. Production is one AWS EC2 ARM instance: Caddy handles TLS and routing, and each business gets an isolated Postgres + API + web stack. Nightly `pg_dump` backups go off-site.
 
 **Why did you leave AWS?**
 The free tier ended and RDS + EC2 started billing. For one store, a managed database isn't worth the cost; I traded it for self-hosted Postgres with tested nightly off-site backups.
@@ -173,7 +173,7 @@ Have each one ready in under 90 seconds.
 4. **"Don't lose the history."** 493 days of the owner's spreadsheets seeded, so reports compare across the cutover.
 5. **"Copy changes broke 9 e2e tests."** Spanish accents broke the accessible-name selectors. The fix was accent-aware slugs plus stable selectors.
 6. **"I assumed pay was a percentage. It wasn't."** I verified the payroll model in code instead of trusting a summary, then showed per-car pay on every ticket.
-7. **"Hosting started costing money."** Moved to a $0 single VM with per-business isolation and off-site backups, without changing the app's code.
+7. **"One server, the real business and a public demo."** Each business is its own Compose project (own Postgres, own containers) behind one shared Caddy, so a public demo with fake data runs next to production without touching it. A Flyway-then-scrub reset rebuilds it nightly, failing closed if any real row survives. Resizing the instance changed its public IP and broke DNS and deploys, so it now has an Elastic IP.
 
 ---
 
