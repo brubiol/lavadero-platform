@@ -81,4 +81,21 @@ WHERE entity_type IN ('EMPLOYEE', 'CUSTOMER_PACKAGE');
 UPDATE audit_events SET reviewed_at = least(occurred_at + interval '20 hours', now())
 WHERE reviewed_at IS NOT NULL;
 
+-- Dashboards, the AI brief and the forecast read past days from historical_daily_snapshots,
+-- which only the Excel import fills (scrubbed here). Give the demo the same view of its own
+-- closed days, with the same math as DailySummaryService.
+INSERT INTO historical_daily_snapshots
+    (snapshot_date, total_cars, revenue_mxn, expenses_mxn, resultado_mxn, source)
+SELECT d.business_date, t.cars, t.revenue, coalesce(e.total, 0), t.revenue - coalesce(e.total, 0), 'DEMO'
+FROM business_days d
+JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE status <> 'VOIDED') AS cars,
+           coalesce(sum(price_amount) FILTER (WHERE status <> 'VOIDED' AND NOT courtesy), 0) AS revenue
+    FROM tickets WHERE business_day_id = d.id
+) t ON true
+LEFT JOIN (
+    SELECT expense_date, sum(amount) AS total FROM expenses WHERE deleted_at IS NULL GROUP BY expense_date
+) e ON e.expense_date = d.business_date
+WHERE d.business_date < (now() AT TIME ZONE 'America/Monterrey')::date;
+
 COMMIT;

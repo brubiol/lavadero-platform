@@ -10,7 +10,8 @@ Env:
   DEMO_PASSWORD  required; shared public password of the demo-* accounts
   DEMO_DAYS      days of history before today (default 42)
   SEED_MODE      "tick" adds a few tickets for right now instead of seeding
-                 (run every 30 minutes during business hours)
+                 (run every 30 minutes during business hours); "ai" runs the
+                 AI alerts and forecast (after backdate.sql)
 
 Each role does its own work (cashier: tickets, expenses, cash counts; manager:
 withdrawals, advances, shift close; owner: payroll), so the audit trail and the
@@ -411,12 +412,23 @@ def main():
         post(f"/api/v1/audit-events/{event['id']}/review")
     log(f"{max(0, len(flagged) - 4)} older flagged events marked reviewed")
 
-    try:
-        post(f"/api/v1/ai/alerts/run?from={(today - timedelta(days=7)).isoformat()}&to={today.isoformat()}")
-        log("AI alerts generated")
-    except RuntimeError as err:
-        log(f"AI alerts skipped: {err}")
     log("done")
+
+
+def ai():
+    """Run alerts and the forecast once backdate.sql has filled the daily history they read."""
+    wait_for_api()
+    yesterday = local_now().date() - timedelta(days=1)
+    as_user(OWNER)
+    for label, path in [
+        ("AI alerts", f"/api/v1/ai/alerts/run?from={(yesterday - timedelta(days=6)).isoformat()}&to={yesterday.isoformat()}"),
+        ("7-day forecast", "/api/v1/ai/forecast/run?days=7"),
+    ]:
+        try:
+            post(path)
+            log(f"{label} generated")
+        except RuntimeError as err:
+            log(f"{label} skipped: {err}")
 
 
 def tick():
@@ -463,4 +475,4 @@ def tick():
 if __name__ == "__main__":
     if not PASSWORD:
         sys.exit("DEMO_PASSWORD is required")
-    tick() if os.environ.get("SEED_MODE") == "tick" else main()
+    {"tick": tick, "ai": ai}.get(os.environ.get("SEED_MODE", ""), main)()

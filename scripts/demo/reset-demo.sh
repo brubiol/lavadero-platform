@@ -7,6 +7,8 @@
 #   3. scrub.sql: empty everything but non-personal reference data, verify nothing real remains
 #   4. seed-demo.py: fictional history through the API
 #   5. backdate.sql: move created/audit timestamps back to the day each record belongs to,
+#      and fill the daily history the dashboards and AI read
+#   6. seed-demo.py in "ai" mode: AI alerts and the 7-day forecast,
 #      then start demo-web again. Today's tickets come from tick-demo.sh during the day.
 #
 # The instance name is hardcoded on purpose. This script must never be able to
@@ -69,6 +71,14 @@ docker run --rm --network "${INSTANCE}_default" \
 
 log "backdating timestamps"
 docker exec -i "$PG" psql -U "$PGUSER" -d "$DB" -q < "$HERE/backdate.sql"
+
+log "running AI alerts and forecast"
+docker run --rm --network "${INSTANCE}_default" \
+  -v "$HERE:/demo:ro" \
+  -e API_URL="http://api:8080" \
+  -e DEMO_PASSWORD="$DEMO_PASSWORD" \
+  -e SEED_MODE=ai \
+  python:3.12-alpine python /demo/seed-demo.py
 
 log "starting $INSTANCE-web"
 "${COMPOSE[@]}" up -d web
