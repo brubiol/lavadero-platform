@@ -22,8 +22,14 @@ public interface AiProvider {
         return new ToolAwareCompletion(complete(request), List.of());
     }
 
-    /** Aggregate result of a tool-aware call: final text + audit trail of tool calls. */
-    record ToolAwareCompletion(String text, List<ToolCallTrace> trace) {
+    /**
+     * Aggregate result of a tool-aware call: final text + audit trail of tool calls,
+     * plus the provider:model that actually answered (null when the provider can't tell).
+     */
+    record ToolAwareCompletion(String text, List<ToolCallTrace> trace, String providerLabel) {
+        public ToolAwareCompletion(String text, List<ToolCallTrace> trace) {
+            this(text, trace, null);
+        }
     }
 
     /** One step of the tool-call audit trail — what the model called and what came back. */

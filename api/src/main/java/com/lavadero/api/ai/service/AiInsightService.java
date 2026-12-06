@@ -7,6 +7,7 @@ import com.lavadero.api.ai.domain.AiFeatureType;
 import com.lavadero.api.ai.domain.AiInsight;
 import com.lavadero.api.ai.domain.AiInsightSeverity;
 import com.lavadero.api.ai.domain.AiInsightStatus;
+import com.lavadero.api.ai.provider.AiModelSelection;
 import com.lavadero.api.ai.provider.AiProvider;
 import com.lavadero.api.ai.provider.AiProvider.ToolAwareCompletion;
 import com.lavadero.api.ai.provider.AiProvider.ToolCallTrace;
@@ -207,7 +208,8 @@ public class AiInsightService {
         payload.put("lowInventory", lowStock(stock).stream().limit(5).toList());
         payload.put("toolsCalled", completion.trace().stream().map(ToolCallTrace::name).toList());
         String details = details(payload);
-        return response(save(AiFeatureType.DAILY_BRIEF, AiInsightSeverity.INFO, title, summary, details, date, date));
+        return response(save(AiFeatureType.DAILY_BRIEF, AiInsightSeverity.INFO, title, summary, details, date, date,
+                completion.providerLabel()));
     }
 
     private List<String> briefBullets(DailySummaryResponse day, HistoricalRangeResponse history,
@@ -333,6 +335,11 @@ public class AiInsightService {
 
     @Transactional
     public AnalystChatResponse chat(String message, LocalDate from, LocalDate to) {
+        return chat(message, from, to, null);
+    }
+
+    @Transactional
+    public AnalystChatResponse chat(String message, LocalDate from, LocalDate to, AiModelSelection selection) {
         validateRange(from, to);
 
         // Pre-fetch enough numbers for the deterministic fallback + a templated "answer"
@@ -354,7 +361,7 @@ public class AiInsightService {
                 + "Hoy es " + today + ". El usuario esta viendo el rango " + from + " a " + to + " por defecto, "
                 + "pero puedes pedir cualquier rango que necesites.";
 
-        AiRequest request = new AiRequest(AiFeatureType.ANALYST_CHAT, systemPrompt, message);
+        AiRequest request = new AiRequest(AiFeatureType.ANALYST_CHAT, systemPrompt, message, selection);
         ToolAwareCompletion completion = aiProvider.completeWithTools(request, toolRegistry.all(), CHAT_TOOL_MAX_ITER);
 
         // If the model declined to use tools and fell back to text-only, the fallback
@@ -374,7 +381,7 @@ public class AiInsightService {
                         "question", message,
                         "supportingNumbers", numbers,
                         "toolsCalled", toolCalls.stream().map(ToolCallSummary::name).toList())),
-                from, to);
+                from, to, completion.providerLabel());
 
         return new AnalystChatResponse(summary, numbers, from, to, List.of(
                 "Comparar contra el mes anterior",
@@ -401,6 +408,11 @@ public class AiInsightService {
 
     @Transactional
     public InvestigationResponse investigate(String question, LocalDate from, LocalDate to) {
+        return investigate(question, from, to, null);
+    }
+
+    @Transactional
+    public InvestigationResponse investigate(String question, LocalDate from, LocalDate to, AiModelSelection selection) {
         validateRange(from, to);
 
         String today = LocalDate.now().toString();
@@ -410,7 +422,7 @@ public class AiInsightService {
                 + "consulta datos, refina. Sin emojis. Responde en espanol en tres secciones: "
                 + "'Conclusion:' (1-2 lineas), 'Evidencia:' (numeros concretos), 'Pasos:' (orden de tu razonamiento). "
                 + "Hoy es " + today + ". El rango bajo investigacion es " + from + " a " + to + ".";
-        AiRequest request = new AiRequest(AiFeatureType.AGENT_INVESTIGATION, systemPrompt, question);
+        AiRequest request = new AiRequest(AiFeatureType.AGENT_INVESTIGATION, systemPrompt, question, selection);
         ToolAwareCompletion completion = aiProvider.completeWithTools(
                 request, toolRegistry.all(), INVESTIGATE_TOOL_MAX_ITER);
 
@@ -426,7 +438,7 @@ public class AiInsightService {
                 details(Map.of("question", question, "steps", steps, "evidence", evidence,
                         "confidence", confidence,
                         "toolsCalled", trace.stream().map(ToolCallTrace::name).toList())),
-                from, to);
+                from, to, completion.providerLabel());
         return new InvestigationResponse(summary, evidence, steps, confidence, from, to,
                 toolCalls, response(insight));
     }
@@ -709,8 +721,14 @@ public class AiInsightService {
 
     private AiInsight save(AiFeatureType featureType, AiInsightSeverity severity, String title, String summary,
             String detailsJson, LocalDate sourceFrom, LocalDate sourceTo) {
+        return save(featureType, severity, title, summary, detailsJson, sourceFrom, sourceTo, null);
+    }
+
+    private AiInsight save(AiFeatureType featureType, AiInsightSeverity severity, String title, String summary,
+            String detailsJson, LocalDate sourceFrom, LocalDate sourceTo, String providerLabel) {
+        String label = providerLabel != null ? providerLabel : aiProvider.name();
         return insights.save(new AiInsight(featureType, severity, shorten(title, 160), summary,
-                detailsJson, sourceFrom, sourceTo, aiProvider.name()));
+                detailsJson, sourceFrom, sourceTo, label));
     }
 
     private AiInsight get(Long id) {
