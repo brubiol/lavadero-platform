@@ -17,6 +17,8 @@
 
     <properties>
         <java.version>21</java.version>
+        <!-- Boot 3.4.5 pins 1.20.6, whose Docker API 1.32 is rejected by current Docker Engine. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>
