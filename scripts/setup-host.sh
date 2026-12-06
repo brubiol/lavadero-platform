@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup-host.sh
-# One-time bootstrap for the production VM (Oracle Cloud Always Free, Ubuntu 24.04 ARM).
+# One-time bootstrap for the production server (AWS EC2, Ubuntu 24.04 ARM).
 # Safe to re-run. Usage, from the VM:  sudo bash setup-host.sh
 
 set -euo pipefail
@@ -26,8 +26,8 @@ systemctl enable docker
 systemctl restart docker
 
 # ── Firewall ──────────────────────────────────────────────────────────────
-# Oracle's Ubuntu images ship iptables rules that REJECT everything except SSH,
-# even when the VCN security list allows 80/443.
+# The EC2 security group is the real firewall. These rules are a no-op on EC2 images
+# but keep 80/443 open on hosts (e.g. Oracle) whose images REJECT all but SSH.
 if ! iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null; then
   iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
 fi

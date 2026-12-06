@@ -25,6 +25,8 @@ for dir in "$ROOT"/instances/*/; do
   [[ -f "$dir/.env" ]] || continue
   name="$(basename "$dir")"
   env_file="$dir/.env"
+  # The public demo is rebuilt from fake data every night; nothing to back up.
+  [[ "$(env_value "$env_file" LAVADERO_DEMO_MODE)" == "true" ]] && continue
   db="$(env_value "$env_file" POSTGRES_DB)"
   user="$(env_value "$env_file" POSTGRES_USER)"
   out_dir="$ROOT/backups/$name"

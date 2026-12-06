@@ -54,3 +54,8 @@ lavadero:
     forecast-base-url: ${LAVADERO_WEATHER_FORECAST_URL:https://api.open-meteo.com/v1/forecast}
     timeout-seconds: ${LAVADERO_WEATHER_TIMEOUT:10}
     forecast-days: ${LAVADERO_WEATHER_FORECAST_DAYS:14}
+  # Public demo copy only: shows a banner and one-click role logins with a shared,
+  # intentionally public password. Never enable on a real business instance.
+  demo:
+    enabled: ${LAVADERO_DEMO_MODE:false}
+    password: ${LAVADERO_DEMO_PASSWORD:}
