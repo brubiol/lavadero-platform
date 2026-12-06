@@ -4,6 +4,7 @@ import com.lavadero.api.ai.domain.AiFeatureType;
 import com.lavadero.api.ai.domain.AiInsightStatus;
 import com.lavadero.api.ai.provider.ConfiguredAiProvider;
 import com.lavadero.api.ai.service.AiInsightService;
+import com.lavadero.api.ai.settings.service.AiSettingsService;
 import com.lavadero.api.ai.web.AiDtos.AiInsightResponse;
 import com.lavadero.api.ai.web.AiDtos.AiStatusResponse;
 import com.lavadero.api.ai.web.AiDtos.AnalystChatRequest;
@@ -29,10 +30,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiController {
     private final AiInsightService ai;
     private final ConfiguredAiProvider provider;
+    private final AiSettingsService settings;
 
-    public AiController(AiInsightService ai, ConfiguredAiProvider provider) {
+    public AiController(AiInsightService ai, ConfiguredAiProvider provider, AiSettingsService settings) {
         this.ai = ai;
         this.provider = provider;
+        this.settings = settings;
     }
 
     /**
@@ -88,12 +91,14 @@ public class AiController {
 
     @PostMapping("/chat")
     public AnalystChatResponse chat(@Valid @RequestBody AnalystChatRequest request) {
-        return ai.chat(request.message(), request.from(), request.to());
+        return ai.chat(request.message(), request.from(), request.to(),
+                settings.override(request.provider(), request.model()));
     }
 
     @PostMapping("/investigations")
     public InvestigationResponse investigate(@Valid @RequestBody InvestigationRequest request) {
-        return ai.investigate(request.question(), request.from(), request.to());
+        return ai.investigate(request.question(), request.from(), request.to(),
+                settings.override(request.provider(), request.model()));
     }
 
     @GetMapping("/today")

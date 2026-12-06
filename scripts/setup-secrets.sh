@@ -38,6 +38,7 @@ OWNER_NAME="${OWNER_NAME:-Eric Rubio}"
 read -rp "Owner (DUENO) password: " -s BOOTSTRAP_PASSWORD; echo ""
 read -rp "Admin (ADMIN / Brandon) password: " -s ADMIN_PASSWORD; echo ""
 read -rp "OpenAI API key (blank = free deterministic fallback): " -s OPENAI_API_KEY; echo ""
+read -rp "Anthropic (Claude) API key (blank = Claude models disabled): " -s ANTHROPIC_API_KEY; echo ""
 read -rp "Backup S3 endpoint (blank = skip off-site backups): " BACKUP_S3_ENDPOINT
 BACKUP_S3_ACCESS_KEY=""
 BACKUP_S3_SECRET_KEY=""
@@ -47,7 +48,7 @@ if [[ -n "$BACKUP_S3_ENDPOINT" ]]; then
 fi
 
 # Non-secret AI config (provider, base URL, model, timeout) is pinned in
-# docker-compose.prod.yml. Only the API key belongs in .env.
+# docker-compose.prod.yml. Only the API keys belong in .env.
 cat > "$ENV_FILE" <<EOF
 LAVADERO_INSTANCE=$INSTANCE
 LAVADERO_DOMAIN=$DOMAIN
@@ -67,6 +68,7 @@ LAVADERO_ADMIN_PASSWORD=$ADMIN_PASSWORD
 LAVADERO_ADMIN_FULL_NAME=Brandon Rubio
 
 LAVADERO_AI_API_KEY=$OPENAI_API_KEY
+LAVADERO_AI_ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY
 
 BACKUP_S3_ENDPOINT=$BACKUP_S3_ENDPOINT
 BACKUP_S3_BUCKET=lavadero-backups

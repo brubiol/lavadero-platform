@@ -40,6 +40,12 @@ lavadero:
     model: ${LAVADERO_AI_MODEL:local}
     base-url: ${LAVADERO_AI_BASE_URL:}
     timeout-seconds: ${LAVADERO_AI_TIMEOUT_SECONDS:20}
+    openai-models: ${LAVADERO_AI_OPENAI_MODELS:gpt-5.4,gpt-5.4-mini}
+    anthropic:
+      api-key: ${LAVADERO_AI_ANTHROPIC_API_KEY:}
+      model: ${LAVADERO_AI_ANTHROPIC_MODEL:claude-opus-5-5}
+      models: ${LAVADERO_AI_ANTHROPIC_MODELS:claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5,claude-fable-5-2}
+      timeout-seconds: ${LAVADERO_AI_ANTHROPIC_TIMEOUT_SECONDS:90}
     scheduler:
       enabled: ${LAVADERO_AI_SCHEDULER_ENABLED:false}
   forecast:

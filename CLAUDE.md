@@ -191,7 +191,9 @@ Spring Security 6 OAuth2 Resource Server with a symmetric HMAC-SHA256 JWT.
 
 AI is DUENO-only and exposed under `/api/v1/ai/**` plus the `/ai` frontend route.
 
-Production AI config (enabled, provider, base URL, model, timeout) is **pinned in `docker-compose.prod.yml`** so it can't drift from the host `/opt/lavadero/.env`. The pinned model is `gpt-5.4`. Only `LAVADERO_AI_API_KEY` lives in `.env` because it's a real secret.
+Production AI config (enabled, provider, base URL, model, timeout) is **pinned in `docker-compose.prod.yml`** so it can't drift from the host `/opt/lavadero/.env`. The pinned model is `gpt-5.4`. Only the API keys (`LAVADERO_AI_API_KEY` for OpenAI, `LAVADERO_AI_ANTHROPIC_API_KEY` for Claude) live in `.env` because they're real secrets.
+
+**Model picker.** DUENO/ADMIN choose the default provider + model on `/ai` (`PUT /api/v1/ai/settings/model`, stored in `ai_model_settings`) and can override it per chat/investigation (`provider`/`model` on the request). Allowed models come from `lavadero.ai.openai-models` and `lavadero.ai.anthropic.models`; a provider is selectable only when its key is set. A saved choice whose key disappears falls back to the env default. OpenAI goes over raw HTTP in `ConfiguredAiProvider`; Claude goes through the official Anthropic Java SDK in `AnthropicChatClient`. A ChatGPT/Claude app subscription does not include API access — each provider needs its own pay-as-you-go API key.
 
 Resolved at startup:
 
@@ -233,10 +235,11 @@ Never commit or paste a real API key into source, docs, frontend code, or logs. 
 | V16–V60 | Incremental: CRM, shift-close advances, payroll rules/adjustments/salary breakdown, attendance, price override, surcharge + vehicle taxonomy, real price catalog, extras price catalog, discounts catalog, weather/forecast, holidays, admin role, money soft-delete, etc. |
 | V61 | `ticket_extras` — structured, server-priced add-ons per ticket (powers the full price-math breakdown in the ticket view) |
 | V62 | Customer car-on-file (`customers.vehicle_size_id` + `vehicle_description`), `customer_packages` (size-locked prepaid washes w/ remaining balance), `tickets.customer_package_id`, employee `do_not_rehire` flag |
+| V63 | `ai_model_settings` — owner-chosen default AI provider + model (one row per tenant) |
 
 Numbering has intentional gaps (e.g. V42/V43/V48/V49 skipped) — not missing files.
 
-Next migration: `V63__...`
+Next migration: `V64__...`
 
 ---
 
