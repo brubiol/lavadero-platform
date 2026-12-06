@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # reset-demo.sh: rebuild the PUBLIC DEMO instance from scratch. Runs nightly from cron on the VM.
 #
+#   0. stop demo-web so the site is offline (Caddy answers 502) until the scrub is done
 #   1. drop and recreate the demo database
 #   2. restart demo-api (Flyway migrates, bootstrap creates demo-dueno)
 #   3. scrub.sql: empty everything but non-personal reference data, verify nothing real remains
-#   4. seed-demo.py: fictional history through the API
+#   4. seed-demo.py: fictional history through the API, then start demo-web again
 #
 # The instance name is hardcoded on purpose. This script must never be able to
 # touch a real business's database.
@@ -34,8 +35,10 @@ COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$DIR/docker-compose.prod.yml"
 PG="$INSTANCE-postgres"
 API="$INSTANCE-api"
 
-log "stopping $API"
-"${COMPOSE[@]}" stop api
+# Flyway re-inserts the real business's seed data (and seeded logins) before the
+# scrub runs. The API has no published port, so with web stopped nobody can reach it.
+log "stopping $INSTANCE-web and $API"
+"${COMPOSE[@]}" stop web api
 
 log "recreating database $DB"
 docker exec "$PG" psql -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -q \
@@ -61,5 +64,8 @@ docker run --rm --network "${INSTANCE}_default" \
   -e API_URL="http://api:8080" \
   -e DEMO_PASSWORD="$DEMO_PASSWORD" \
   python:3.12-alpine python /demo/seed-demo.py
+
+log "starting $INSTANCE-web"
+"${COMPOSE[@]}" up -d web
 
 log "done"
