@@ -33,6 +33,7 @@ import com.lavadero.api.reports.domain.HistoricalDailySnapshot;
 import com.lavadero.api.reports.repository.HistoricalDailySnapshotRepository;
 import com.lavadero.api.reports.service.DailySummaryService;
 import com.lavadero.api.reports.web.DailySummaryDtos.DailySummaryResponse;
+import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -175,7 +176,7 @@ public class ForecastService {
     public ForecastResponse latest(int horizonDays) {
         return forecasts.findTopByOrderBySnapshotDateDesc()
                 .map(latest -> assemble(latest.getSnapshotDate(), horizonDays))
-                .orElseThrow(() -> new IllegalStateException("No forecast has been generated yet"));
+                .orElseThrow(() -> new EntityNotFoundException("No forecast has been generated yet"));
     }
 
     @Transactional(readOnly = true)
