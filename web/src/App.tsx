@@ -661,6 +661,12 @@ type AiStatusResponse = {
   detail: string | null
 }
 
+type AiModelSelection = { provider: string; model: string }
+
+type AiProviderOption = { id: string; label: string; configured: boolean; models: string[] }
+
+type AiModelsResponse = { current: AiModelSelection; providers: AiProviderOption[] }
+
 type ChatMessage =
   | { id: string; role: 'user'; text: string; mode: 'quick' | 'deep'; ts: number }
   | { id: string; role: 'assistant'; mode: 'quick'; data: AnalystChatResponse; ts: number }
@@ -3388,6 +3394,8 @@ function AiScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [showPrompts, setShowPrompts] = useState(false)
+  // '' = use the saved default; otherwise "provider|model" for this conversation only.
+  const [chatModel, setChatModel] = useState('')
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   // Aggregated today endpoint — brief + alerts + day summary in one call
@@ -3421,6 +3429,28 @@ function AiScreen() {
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   })
+
+  const aiModels = useQuery<AiModelsResponse>({
+    queryKey: ['ai-models'],
+    queryFn: () => api<AiModelsResponse>('/api/v1/ai/models'),
+  })
+
+  const saveDefaultModel = useMutation({
+    mutationFn: (selection: AiModelSelection) => api<AiModelsResponse>('/api/v1/ai/settings/model', {
+      method: 'PUT',
+      body: JSON.stringify(selection),
+    }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['ai-models'], data)
+      void queryClient.invalidateQueries({ queryKey: ['ai-status'] })
+    },
+  })
+
+  const parseSelection = (key: string): AiModelSelection | null => {
+    if (!key) return null
+    const [provider, model] = key.split('|')
+    return { provider, model }
+  }
 
   // 7-day demand forecast — DUENO-only; surfaced above the chat panel.
   const forecast = useQuery<ForecastResponse>({
@@ -3491,15 +3521,16 @@ function AiScreen() {
 
   const ask = useMutation({
     mutationFn: async ({ message, mode }: { message: string; mode: 'quick' | 'deep' }) => {
+      const override = parseSelection(chatModel) ?? {}
       if (mode === 'quick') {
         return { mode, data: await api<AnalystChatResponse>('/api/v1/ai/chat', {
           method: 'POST',
-          body: JSON.stringify({ message, from: date, to: date }),
+          body: JSON.stringify({ message, from: date, to: date, ...override }),
         }) } as const
       }
       return { mode, data: await api<InvestigationResponse>('/api/v1/ai/investigations', {
         method: 'POST',
-        body: JSON.stringify({ question: message, from: date, to: date }),
+        body: JSON.stringify({ question: message, from: date, to: date, ...override }),
       }) } as const
     },
     onSuccess: async (result) => {
@@ -3578,6 +3609,31 @@ function AiScreen() {
               {critical > 0 ? `${critical} crítica${critical === 1 ? '' : 's'}` : `${warnings} alerta${warnings === 1 ? '' : 's'}`}
             </div>
           )}
+          {aiModels.data && (
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-400">
+                Modelo predeterminado
+              </span>
+              <select
+                aria-label="Modelo predeterminado"
+                value={selectionKey(aiModels.data.current)}
+                onChange={(e) => {
+                  const next = parseSelection(e.target.value)
+                  if (next) saveDefaultModel.mutate(next)
+                }}
+                disabled={saveDefaultModel.isPending}
+                className="tl-input"
+              >
+                {aiModels.data.current.provider === 'local' && (
+                  <option value={selectionKey(aiModels.data.current)} disabled>Sin IA configurada</option>
+                )}
+                <AiModelOptions providers={aiModels.data.providers} />
+              </select>
+              {saveDefaultModel.error && (
+                <span className="mt-1 block text-[11px] text-rose-600">{saveDefaultModel.error.message}</span>
+              )}
+            </label>
+          )}
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-400">Fecha</span>
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="tl-input" />
@@ -3623,6 +3679,18 @@ function AiScreen() {
                 </p>
               </div>
             </div>
+            {aiModels.data && (
+              <select
+                aria-label="Modelo para esta conversación"
+                title="Modelo para esta conversación"
+                value={chatModel}
+                onChange={(e) => setChatModel(e.target.value)}
+                className="rounded-full border border-border-soft bg-white px-3 py-1.5 text-[11.5px] font-semibold text-ink-700"
+              >
+                <option value="">Predeterminado · {aiModelName(aiModels.data.current.model)}</option>
+                <AiModelOptions providers={aiModels.data.providers} />
+              </select>
+            )}
             <div className="flex items-center gap-1 rounded-full bg-white border border-border-soft p-1">
               <button
                 type="button"
@@ -4121,6 +4189,44 @@ function AiToolCallTrace({ toolCalls }: { toolCalls: ToolCallSummary[] }) {
   )
 }
 
+const AI_MODEL_NAMES: Record<string, string> = {
+  'gpt-5.4': 'GPT-5.4',
+  'gpt-5.4-mini': 'GPT-5.4 mini (económico)',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-haiku-5-5': 'Claude Haiku 5.5 (rápido, económico)',
+  'claude-fable-5-2': 'Claude Fable 5.2 (el más potente, caro)',
+}
+
+function aiModelName(model: string) {
+  return AI_MODEL_NAMES[model] ?? model
+}
+
+// generatedBy is "provider:model" for a real model, "deterministic-local" for the fallback.
+function aiGeneratedByLabel(generatedBy: string | null | undefined) {
+  if (!generatedBy) return null
+  if (!generatedBy.includes(':')) return 'Respaldo local (sin IA)'
+  return aiModelName(generatedBy.slice(generatedBy.indexOf(':') + 1))
+}
+
+const selectionKey = (s: AiModelSelection) => `${s.provider}|${s.model}`
+
+function AiModelOptions({ providers }: { providers: AiProviderOption[] }) {
+  return (
+    <>
+      {providers.map((p) => (
+        <optgroup key={p.id} label={p.configured ? p.label : `${p.label} · sin llave API`}>
+          {p.models.map((m) => (
+            <option key={m} value={selectionKey({ provider: p.id, model: m })} disabled={!p.configured}>
+              {aiModelName(m)}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  )
+}
+
 function AiChatMessage({ msg, onAskAgain }: { msg: ChatMessage; onAskAgain: (q: string) => void }) {
   const time = new Date(msg.ts).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -4212,7 +4318,10 @@ function AiChatMessage({ msg, onAskAgain }: { msg: ChatMessage; onAskAgain: (q: 
             ) : null}
           </>
         )}
-        <p className="text-[10px] text-ink-400">{time}</p>
+        <p className="text-[10px] text-ink-400">
+          {aiGeneratedByLabel(msg.data.insight?.generatedBy) && <>{aiGeneratedByLabel(msg.data.insight?.generatedBy)} · </>}
+          {time}
+        </p>
       </div>
     </div>
   )

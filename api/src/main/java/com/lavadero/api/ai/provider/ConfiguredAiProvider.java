@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lavadero.api.ai.settings.service.AiSettingsService;
 import com.lavadero.api.ai.tools.AiTool;
 import jakarta.annotation.PostConstruct;
 import java.net.URI;
@@ -23,27 +24,34 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 /**
- * HTTP-backed AI provider (OpenAI-compatible). Falls back to the deterministic
- * local provider on any failure — but unlike the previous version, every
- * fallback path now logs the cause and records a snapshot of the last failure
- * so {@link #status()} can surface "AI degraded" to the UI / ops.
+ * Routes each AI call to the selected provider: the request's override, else the
+ * owner's saved default, else the env config. OpenAI-compatible calls are made
+ * here over HTTP; Claude calls go through {@link AnthropicChatClient}. Falls back
+ * to the deterministic local provider on any failure, logging the cause and
+ * recording a snapshot so {@link #status()} can surface "AI degraded".
  */
 @Primary
 @Component
 public class ConfiguredAiProvider implements AiProvider {
     private static final Logger log = LoggerFactory.getLogger(ConfiguredAiProvider.class);
+    private static final String DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
     private final AiProperties properties;
     private final DeterministicAiProvider fallback;
     private final ObjectMapper objectMapper;
+    private final AiSettingsService settings;
+    private final AnthropicChatClient anthropic;
 
     /** Snapshot of the most recent provider state; updated atomically per call. */
     private final AtomicReference<ProviderStatus> lastStatus = new AtomicReference<>(ProviderStatus.unknown());
 
-    public ConfiguredAiProvider(AiProperties properties, DeterministicAiProvider fallback, ObjectMapper objectMapper) {
+    public ConfiguredAiProvider(AiProperties properties, DeterministicAiProvider fallback, ObjectMapper objectMapper,
+            AiSettingsService settings, AnthropicChatClient anthropic) {
         this.properties = properties;
         this.fallback = fallback;
         this.objectMapper = objectMapper;
+        this.settings = settings;
+        this.anthropic = anthropic;
     }
 
     @PostConstruct
@@ -51,8 +59,9 @@ public class ConfiguredAiProvider implements AiProvider {
         String model = properties.getModel();
         boolean httpProvider = isHttpProvider();
         boolean hasKey = properties.getApiKey() != null && !properties.getApiKey().isBlank();
-        log.info("AI provider resolved: enabled={}, provider={}, model={}, hasApiKey={}",
-                properties.isEnabled(), properties.getProvider(), model, hasKey);
+        log.info("AI provider resolved: enabled={}, provider={}, model={}, hasApiKey={}, hasAnthropicKey={}",
+                properties.isEnabled(), properties.getProvider(), model, hasKey,
+                hasText(properties.getAnthropic().getApiKey()));
         if (properties.isEnabled() && httpProvider && !hasKey) {
             log.warn("AI is enabled with provider={} but LAVADERO_AI_API_KEY is blank — every call will fall back to the deterministic-local provider.",
                     properties.getProvider());
@@ -64,22 +73,29 @@ public class ConfiguredAiProvider implements AiProvider {
 
     @Override
     public String complete(AiRequest request) {
-        if (!properties.isEnabled()) {
-            recordDegraded("disabled", "lavadero.ai.enabled=false");
+        AiModelSelection selection = resolve(request);
+        if (!usable(selection)) {
             return fallback.complete(request);
         }
-        if (!isHttpProvider()) {
-            recordDegraded("misconfigured", "Unsupported provider: " + properties.getProvider());
-            return fallback.complete(request);
+        if (AiModelSelection.ANTHROPIC.equals(selection.provider())) {
+            try {
+                String text = anthropic.complete(request, selection.model());
+                recordHealthy(selection);
+                return text;
+            } catch (AiProviderException ex) {
+                logAnthropicFailure(selection, request, ex);
+                recordDegraded(selection, ex.reasonCode(), ex.getMessage());
+                return fallback.complete(request);
+            }
         }
-        if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
-            recordDegraded("no-api-key", "LAVADERO_AI_API_KEY is not set");
-            return fallback.complete(request);
-        }
+        return openAiComplete(request, selection);
+    }
 
+    private String openAiComplete(AiRequest request, AiModelSelection selection) {
+        String model = selection.model();
         try {
             String body = objectMapper.writeValueAsString(Map.of(
-                    "model", properties.getModel(),
+                    "model", model,
                     "temperature", 0.2,
                     "messages", List.of(
                             Map.of("role", "system", "content", request.systemPrompt()),
@@ -97,9 +113,9 @@ public class ConfiguredAiProvider implements AiProvider {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 String snippet = truncate(response.body(), 400);
                 log.warn("AI provider HTTP {} from {} (model={}, feature={}): {}",
-                        response.statusCode(), properties.getProvider(), properties.getModel(),
+                        response.statusCode(), selection.provider(), model,
                         request.featureType(), snippet);
-                recordDegraded("http-" + response.statusCode(), snippet);
+                recordDegraded(selection, "http-" + response.statusCode(), snippet);
                 return fallback.complete(request);
             }
 
@@ -107,17 +123,17 @@ public class ConfiguredAiProvider implements AiProvider {
             String content = root.path("choices").path(0).path("message").path("content").asText("");
             if (content.isBlank()) {
                 log.warn("AI provider returned empty content (model={}, feature={}, body={})",
-                        properties.getModel(), request.featureType(), truncate(response.body(), 200));
-                recordDegraded("empty-response", "Provider returned no message content");
+                        model, request.featureType(), truncate(response.body(), 200));
+                recordDegraded(selection, "empty-response", "Provider returned no message content");
                 return fallback.complete(request);
             }
 
-            recordHealthy();
+            recordHealthy(selection);
             return content;
         } catch (Exception ex) {
             log.warn("AI provider call failed (model={}, feature={}): {} {}",
-                    properties.getModel(), request.featureType(), ex.getClass().getSimpleName(), ex.getMessage());
-            recordDegraded(ex.getClass().getSimpleName(), ex.getMessage() == null ? "(no message)" : ex.getMessage());
+                    model, request.featureType(), ex.getClass().getSimpleName(), ex.getMessage());
+            recordDegraded(selection, ex.getClass().getSimpleName(), ex.getMessage() == null ? "(no message)" : ex.getMessage());
             return fallback.complete(request);
         }
     }
@@ -131,13 +147,31 @@ public class ConfiguredAiProvider implements AiProvider {
      */
     @Override
     public ToolAwareCompletion completeWithTools(AiRequest request, List<AiTool> tools, int maxIterations) {
-        if (!properties.isEnabled() || !isHttpProvider()
-                || properties.getApiKey() == null || properties.getApiKey().isBlank()
-                || tools == null || tools.isEmpty()) {
-            // Delegate to complete() so the disabled / misconfigured / no-key branches all log
-            // and record degraded status through the same code path — no duplication.
+        AiModelSelection selection = resolve(request);
+        if (!usable(selection)) {
+            return new ToolAwareCompletion(fallback.complete(request), List.of(), fallback.name());
+        }
+        if (tools == null || tools.isEmpty()) {
             return new ToolAwareCompletion(complete(request), List.of());
         }
+        if (AiModelSelection.ANTHROPIC.equals(selection.provider())) {
+            List<ToolCallTrace> trace = new ArrayList<>();
+            try {
+                String text = anthropic.completeWithTools(request, selection.model(), tools, maxIterations, trace);
+                recordHealthy(selection);
+                return new ToolAwareCompletion(text, trace, selection.label());
+            } catch (AiProviderException ex) {
+                logAnthropicFailure(selection, request, ex);
+                recordDegraded(selection, ex.reasonCode(), ex.getMessage());
+                return new ToolAwareCompletion(fallback.complete(request), trace, fallback.name());
+            }
+        }
+        return openAiCompleteWithTools(request, selection, tools, maxIterations);
+    }
+
+    private ToolAwareCompletion openAiCompleteWithTools(AiRequest request, AiModelSelection selection,
+            List<AiTool> tools, int maxIterations) {
+        String model = selection.model();
 
         Map<String, AiTool> byName = new LinkedHashMap<>();
         for (AiTool t : tools) byName.put(t.name(), t);
@@ -151,7 +185,7 @@ public class ConfiguredAiProvider implements AiProvider {
         try {
             for (int iter = 0; iter < Math.max(1, maxIterations); iter++) {
                 ObjectNode body = objectMapper.createObjectNode()
-                        .put("model", properties.getModel())
+                        .put("model", model)
                         .put("temperature", 0.2);
                 body.set("messages", messages);
                 body.set("tools", buildToolsArray(tools));
@@ -161,9 +195,9 @@ public class ConfiguredAiProvider implements AiProvider {
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     String snippet = truncate(response.body(), 400);
                     log.warn("AI tool-call HTTP {} (model={}, iter={}): {}",
-                            response.statusCode(), properties.getModel(), iter, snippet);
-                    recordDegraded("http-" + response.statusCode(), snippet);
-                    return new ToolAwareCompletion(fallback.complete(request), trace);
+                            response.statusCode(), model, iter, snippet);
+                    recordDegraded(selection, "http-" + response.statusCode(), snippet);
+                    return new ToolAwareCompletion(fallback.complete(request), trace, fallback.name());
                 }
 
                 JsonNode root = objectMapper.readTree(response.body());
@@ -202,22 +236,22 @@ public class ConfiguredAiProvider implements AiProvider {
                 String content = message.path("content").asText("");
                 if (content.isBlank()) {
                     log.warn("AI tool-call returned empty content after {} iterations (model={})",
-                            iter, properties.getModel());
-                    recordDegraded("empty-response", "Model returned no content after tool calls");
-                    return new ToolAwareCompletion(fallback.complete(request), trace);
+                            iter, model);
+                    recordDegraded(selection, "empty-response", "Model returned no content after tool calls");
+                    return new ToolAwareCompletion(fallback.complete(request), trace, fallback.name());
                 }
-                recordHealthy();
-                return new ToolAwareCompletion(content, trace);
+                recordHealthy(selection);
+                return new ToolAwareCompletion(content, trace, selection.label());
             }
             log.warn("AI tool-call hit maxIterations={} without final text (model={})",
-                    maxIterations, properties.getModel());
-            recordDegraded("max-iterations", "Tool loop exceeded maxIterations=" + maxIterations);
-            return new ToolAwareCompletion(fallback.complete(request), trace);
+                    maxIterations, model);
+            recordDegraded(selection, "max-iterations", "Tool loop exceeded maxIterations=" + maxIterations);
+            return new ToolAwareCompletion(fallback.complete(request), trace, fallback.name());
         } catch (Exception ex) {
             log.warn("AI tool-call failed (model={}): {} {}",
-                    properties.getModel(), ex.getClass().getSimpleName(), ex.getMessage());
-            recordDegraded(ex.getClass().getSimpleName(), ex.getMessage() == null ? "(no message)" : ex.getMessage());
-            return new ToolAwareCompletion(fallback.complete(request), trace);
+                    model, ex.getClass().getSimpleName(), ex.getMessage());
+            recordDegraded(selection, ex.getClass().getSimpleName(), ex.getMessage() == null ? "(no message)" : ex.getMessage());
+            return new ToolAwareCompletion(fallback.complete(request), trace, fallback.name());
         }
     }
 
@@ -261,10 +295,8 @@ public class ConfiguredAiProvider implements AiProvider {
 
     @Override
     public String name() {
-        if (!properties.isEnabled() || !isHttpProvider()) {
-            return fallback.name();
-        }
-        return properties.getProvider() + ":" + properties.getModel();
+        AiModelSelection selection = settings.effectiveDefault();
+        return AiModelSelection.LOCAL.equals(selection.provider()) ? fallback.name() : selection.label();
     }
 
     /** Read-only snapshot for the /status endpoint. */
@@ -272,20 +304,50 @@ public class ConfiguredAiProvider implements AiProvider {
         return lastStatus.get();
     }
 
-    private void recordHealthy() {
+    private AiModelSelection resolve(AiRequest request) {
+        return request.selection() != null ? request.selection() : settings.effectiveDefault();
+    }
+
+    /** False when the call must go straight to the fallback; records why. */
+    private boolean usable(AiModelSelection selection) {
+        if (!properties.isEnabled()) {
+            recordDegraded(selection, "disabled", "lavadero.ai.enabled=false");
+            return false;
+        }
+        String provider = selection.provider();
+        if (!AiModelSelection.OPENAI.equals(provider) && !AiModelSelection.ANTHROPIC.equals(provider)) {
+            recordDegraded(selection, "misconfigured", "Unsupported provider: " + properties.getProvider());
+            return false;
+        }
+        String key = AiModelSelection.ANTHROPIC.equals(provider) ? properties.getAnthropic().getApiKey() : properties.getApiKey();
+        if (!hasText(key)) {
+            recordDegraded(selection, "no-api-key", AiModelSelection.ANTHROPIC.equals(provider)
+                    ? "LAVADERO_AI_ANTHROPIC_API_KEY is not set"
+                    : "LAVADERO_AI_API_KEY is not set");
+            return false;
+        }
+        return true;
+    }
+
+    private void logAnthropicFailure(AiModelSelection selection, AiRequest request, AiProviderException ex) {
+        log.warn("Anthropic call failed (model={}, feature={}): {} {}",
+                selection.model(), request.featureType(), ex.reasonCode(), truncate(ex.getMessage(), 400));
+    }
+
+    private void recordHealthy(AiModelSelection selection) {
         lastStatus.set(new ProviderStatus(
                 false,
-                properties.getProvider() + ":" + properties.getModel(),
+                selection.label(),
                 Instant.now(),
                 null, null, null));
     }
 
-    private void recordDegraded(String reasonCode, String detail) {
+    private void recordDegraded(AiModelSelection selection, String reasonCode, String detail) {
         ProviderStatus prev = lastStatus.get();
         Instant lastHealthy = prev != null && !prev.degraded() ? prev.lastCheckAt() : (prev != null ? prev.lastHealthyAt() : null);
         lastStatus.set(new ProviderStatus(
                 true,
-                properties.getProvider() + ":" + properties.getModel(),
+                selection.label(),
                 Instant.now(),
                 lastHealthy,
                 reasonCode,
@@ -300,13 +362,17 @@ public class ConfiguredAiProvider implements AiProvider {
     private URI endpoint() {
         String base = properties.getBaseUrl() == null ? "" : properties.getBaseUrl().trim();
         if (base.isBlank()) {
-            throw new IllegalStateException("lavadero.ai.base-url is required for HTTP AI provider");
+            base = DEFAULT_OPENAI_BASE_URL;
         }
         String normalized = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
         if (normalized.endsWith("/chat/completions")) {
             return URI.create(normalized);
         }
         return URI.create(normalized + "/chat/completions");
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
     }
 
     private static String truncate(String s, int max) {

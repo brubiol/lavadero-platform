@@ -41,10 +41,13 @@ public final class AiDtos {
         }
     }
 
+    /** {@code provider}/{@code model} optionally override the owner's default for this one question. */
     public record AnalystChatRequest(
             @NotBlank @Size(max = 500) String message,
             @NotNull LocalDate from,
-            @NotNull LocalDate to) {
+            @NotNull LocalDate to,
+            @Size(max = 30) String provider,
+            @Size(max = 80) String model) {
     }
 
     public record AnalystChatResponse(String answer, List<String> supportingNumbers,
@@ -63,7 +66,9 @@ public final class AiDtos {
     public record InvestigationRequest(
             @NotBlank @Size(max = 500) String question,
             @NotNull LocalDate from,
-            @NotNull LocalDate to) {
+            @NotNull LocalDate to,
+            @Size(max = 30) String provider,
+            @Size(max = 80) String model) {
     }
 
     public record InvestigationResponse(String conclusion, List<String> evidence, List<String> steps,
