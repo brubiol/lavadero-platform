@@ -12,6 +12,10 @@
 
 **Status:** v1 feature-complete, designed with the owner against the business's real 2025–2026 records, and preparing for go-live at the store. It runs on a single AWS EC2 instance.
 
+### Live demo: [demo.turbolavado.org](https://demo.turbolavado.org)
+
+One click signs you in as the owner, manager or cashier (password `lavado-demo`); each role sees only what the server lets it do. The business, staff and six weeks of history are fictional and rebuilt every night, so create, edit and close whatever you like. The screens are in Spanish because the staff who use them speak Spanish; the code, API and docs are in English.
+
 > **¿Eres dueño, gerente u operador?** La guía de uso en español está en **[docs/GUIA-DE-USO.md](docs/GUIA-DE-USO.md)**.
 
 ---
@@ -19,7 +23,7 @@
 | | |
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) | ![New ticket](docs/screenshots/nuevo-ticket.png) |
-| **Dashboard:** today's cars, revenue, open shift and recent tickets at a glance. | **New ticket:** server-resolved pricing by service and vehicle size, add-ons, courtesy and prepaid-package redemption. |
+| **Dashboard:** a day's cars, revenue, cash vs. card and transfer, expenses and whether the drawer count balanced. | **New ticket:** server-resolved pricing by service and vehicle size, add-ons, courtesy and prepaid-package redemption. |
 | ![Ticket detail](docs/screenshots/ticket-detalle.png) | ![Vigilancia](docs/screenshots/vigilancia.png) |
 | **Ticket detail:** full price math (base, add-ons, total) and each washer's estimated per-car pay. | **Vigilancia (owner only):** anti-theft patterns per user, covering courtesies, voids, quick edits after capture, cash shortages and after-hours actions. |
 
