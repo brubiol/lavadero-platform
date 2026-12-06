@@ -151,9 +151,13 @@ def create_employees():
 
 
 def catalog():
-    services = {s["code"]: s["id"] for s in get("/api/v1/service-types")}
+    service_types = get("/api/v1/service-types")
+    services = {s["code"]: s["id"] for s in service_types}
+    names = {s["id"]: s["name"] for s in service_types}
     sizes = {s["code"]: s["id"] for s in get("/api/v1/vehicle-sizes")}
-    return services, sizes
+    prices = {(p["serviceTypeId"], p["vehicleSizeId"]): float(p["amount"])
+              for p in get(f"/api/v1/service-prices?effective_on={date.today().isoformat()}")}
+    return services, sizes, names, prices
 
 
 def stock_products(start_day):
@@ -190,7 +194,7 @@ def tickets_for(day, rainy):
     return count
 
 
-def create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, customers):
+def create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, names, prices, customers):
     service = weighted([("LAV_ASPIRADO", 62), ("LAV_EXTERIOR", 22), ("ASPIRADO", 9), ("PRESION", 4)])
     size = weighted([("CHICO", 28), ("SEDAN", 24), ("MEDIANO", 26), ("GRANDE", 16),
                      ("MOTO", 3), ("PERSONAL_M", 3)])
@@ -209,7 +213,15 @@ def create_ticket(day, bday, shift_id, shift_type, washers_today, services, size
         "occurredAt": at_local(day, hour, rng.randint(0, 59)),
     }
     if rng.random() < 0.08 and size in ("CHICO", "SEDAN", "MEDIANO", "GRANDE"):
-        body["extraServiceTypeIds"] = [services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]]
+        extra = services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]
+        body["extraServiceTypeIds"] = [extra]
+        # Same as the capture screen: the server stores add-ons as lines but charges
+        # base + add-ons only through priceOverride, with a "+ Name" note.
+        base = prices.get((body["serviceTypeId"], body["vehicleSizeId"]))
+        add = prices.get((extra, body["vehicleSizeId"]))
+        if base is not None and add is not None:
+            body["priceOverride"] = base + add
+            body["notes"] = f"+ {names[extra]}"
     if rng.random() < 0.12:
         body["customerId"] = rng.choice(customers)
     if rng.random() < 0.012:
@@ -329,7 +341,7 @@ def main():
     first_day = today - timedelta(days=DAYS)
 
     washers, salaried = create_employees()
-    services, sizes = catalog()
+    services, sizes, names, prices = catalog()
     product_ids = stock_products(first_day)
     customers = create_customers(services, sizes)
 
@@ -346,7 +358,7 @@ def main():
         morning = round(count * 0.55)
         for i in range(count):
             shift_id, shift_type = (mat, "MATUTINO") if i < morning else (ves, "VESPERTINO")
-            create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, customers)
+            create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, names, prices, customers)
         total += count
 
         money_for_day(day, bday, mat, ves, washers_today)
