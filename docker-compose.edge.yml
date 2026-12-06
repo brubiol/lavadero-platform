@@ -27,4 +27,6 @@ volumes:
 
 networks:
   edge:
+    # Created by setup-host.sh / deploy-host.sh and shared with every instance.
     name: lavadero-edge
+    external: true
