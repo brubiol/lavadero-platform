@@ -213,7 +213,7 @@ Everything lives in `api/src/main/java/com/lavadero/api/ai/` and is available to
   - [`api/Dockerfile`](../api/Dockerfile): Maven build, then a JRE runtime.
   - [`web/Dockerfile`](../web/Dockerfile): Node build, then Nginx.
 - **CI:** [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs backend tests and e2e on every PR. On `main`, it also builds images to GHCR, then deploys over SSH by running [`scripts/deploy-host.sh`](../scripts/deploy-host.sh), which waits for every API container to report healthy.
-- **Production:** one free Oracle Cloud ARM VM.
+- **Production:** one AWS EC2 ARM instance (`t4g.medium`).
   - A shared Caddy ([`docker-compose.edge.yml`](../docker-compose.edge.yml)) handles HTTPS.
   - Each business runs its own isolated copy ([`docker-compose.prod.yml`](../docker-compose.prod.yml)).
   - The full runbook is in [`DEPLOY.md`](DEPLOY.md).

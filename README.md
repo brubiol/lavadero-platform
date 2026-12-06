@@ -10,7 +10,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6)
 ![Testcontainers](https://img.shields.io/badge/tests-Testcontainers-2496ED)
 
-**Status:** v1 feature-complete, designed with the owner against the business's real 2025–2026 records, and preparing for go-live at the store. Hosting costs $0/month.
+**Status:** v1 feature-complete, designed with the owner against the business's real 2025–2026 records, and preparing for go-live at the store. It runs on a single AWS EC2 instance.
 
 > **¿Eres dueño, gerente u operador?** La guía de uso en español está en **[docs/GUIA-DE-USO.md](docs/GUIA-DE-USO.md)**.
 
@@ -69,7 +69,7 @@ Each point links to the code that backs it.
 ## Architecture
 
 ```
-                      ┌──────────── one VM ($0, Oracle Cloud Always Free ARM) ────────────┐
+                      ┌────────────── one server (AWS EC2 t4g.medium, ARM) ───────────────┐
                       │                                                                    │
  browser ──HTTPS──►   │  Caddy ──► web (Nginx + React SPA) ──/api──► api (Spring Boot) ──► PostgreSQL 16
  (per-business        │  (TLS,                                         JWT, RBAC,          Flyway
@@ -132,7 +132,7 @@ Customers can keep a car on file and buy a block of prepaid washes (V62). A pack
 | Tests | JUnit 5, Testcontainers, Playwright | Real Postgres; isolated e2e stack |
 | AI | OpenAI-compatible provider + deterministic fallback | Advisory only (`ai_insights`) |
 | Frontend | React 19, TypeScript, Vite, Tailwind | TanStack Query v5, React Hook Form + Zod |
-| Infra | Docker multi-arch images, Caddy | Oracle Cloud Always Free ARM VM, $0/month |
+| Infra | Docker multi-arch images, Caddy | One AWS EC2 ARM instance; Postgres in Docker, no managed services |
 | CI/CD | GitHub Actions → GHCR → SSH deploy | Tests and e2e gate every deploy; health-checked rollout |
 
 ### By the numbers
@@ -169,7 +169,7 @@ Tests:
 
 ## Deploying
 
-Production runs for $0/month on one Oracle Cloud Always Free VM. Pushing to `main` runs the tests, builds multi-arch images and deploys over SSH, with a health check gating the rollout. Adding a second business takes two commands on the VM. The full runbook is in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+Production runs on one AWS EC2 ARM instance (`t4g.medium`), with no managed services. Pushing to `main` runs the tests, builds multi-arch images and deploys over SSH, with a health check gating the rollout. Adding a second business takes two commands on the VM. The full runbook is in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 ## Documentation
 

@@ -23,7 +23,7 @@ lavadero-api/
 ├── docker-compose.edge.yml          ← production: shared Caddy (HTTPS) routing domains → instances
 ├── Caddyfile                        ← imports sites/<instance>.caddy
 ├── .env.prod.example                ← prod env template (never commit real values)
-├── docs/DEPLOY.md                   ← Oracle Cloud setup, DNS, secrets, backups, adding a business
+├── docs/DEPLOY.md                   ← AWS EC2 setup, DNS, secrets, backups, adding a business
 ├── scripts/
 │   ├── setup-host.sh                ← one-time VM bootstrap (docker, firewall, swap, dirs)
 │   ├── setup-secrets.sh             ← creates one business instance (.env + Caddy site)
@@ -84,7 +84,7 @@ lavadero-api/
 | State | TanStack Query v5 + React Hook Form + Zod |
 | AI | OpenAI-compatible provider + deterministic local fallback; advisory `ai_insights` only |
 | Dev infra | Docker Compose (postgres + api + web) |
-| Prod infra | Oracle Cloud Always Free ARM VM ($0); Postgres 16 in Docker; Caddy for HTTPS |
+| Prod infra | AWS EC2 `t4g.medium` ARM (us-east-2, Elastic IP); Postgres 16 in Docker; Caddy for HTTPS |
 | CI/CD | GitHub Actions → GHCR multi-arch images (amd64 + arm64) → SSH deploy to the VM |
 | Observability | Spring Boot Actuator (`/actuator/health`); Prometheus/Grafana deferred to v2 |
 
@@ -262,7 +262,7 @@ Everything in v1 is implemented and working.
 - ✅ Docker multi-stage builds (api + web)
 - ✅ Docker Compose: local dev (full stack) + production (self-hosted Postgres, per-business instances)
 - ✅ GitHub Actions CI/CD: test → GHCR build → SSH deploy
-- ✅ Free hosting scripts (Oracle Cloud VM setup, deploy, nightly off-site backups)
+- ✅ Hosting scripts (server setup, deploy, nightly off-site backups)
 - ✅ Integration tests: Phase1–Phase11 + ExcelOperationFlows (Testcontainers)
 - ⬜ Custom domain + TLS (Nginx reverse proxy or ACM)
 - ⬜ Prometheus + Grafana (v2)
@@ -302,7 +302,7 @@ Everything in v1 is implemented and working.
 
 ## Production deployment
 
-Hosting must stay free: Oracle Cloud Always Free ARM VM, no managed DB. Full runbook in `docs/DEPLOY.md`.
+Hosting stays cheap: one AWS EC2 ARM instance, no managed DB or load balancer. Full runbook in `docs/DEPLOY.md`.
 
 Multiple businesses = one app copy per business (own Postgres, own domain) on the same VM, not shared-DB multi-tenancy. `tenant_id` is still hardcoded to `1`.
 
