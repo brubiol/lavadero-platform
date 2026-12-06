@@ -262,6 +262,14 @@ class ExcelOperationFlowsIntegrationTest extends AbstractIntegrationTest {
                     .andExpect(status().isCreated());
         }
 
+        // Corte for MATUTINO: 3×$100 + 1×$50 + 2×$5 = $360, then VESPERTINO can open.
+        mvc.perform(post("/api/v1/shifts/{id}/close", matId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cashCountId": %d}
+                                """.formatted(createCashCount(matId, 3, 1, 0, 2, 0, 0))))
+                .andExpect(status().isOk());
+
         // VESPERTINO: 1 ticket @ $180 = $180
         Long vesId = openShift(bdId, "VESPERTINO");
         mvc.perform(post("/api/v1/tickets")
