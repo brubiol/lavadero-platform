@@ -1664,7 +1664,7 @@ type CustomerPackage = {
 }
 
 function cliInitials(name: string) {
-  return name.split(/\s+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
+  return name.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 }
 function cliColor(name: string) {
   const palette = ['#7c3aed', '#0891b2', '#16a34a', '#d97706', '#db2777', '#0ea5e9', '#dc2626', '#65a30d']
@@ -2633,6 +2633,7 @@ function Dashboard() {
   const sparkHist = useQuery({
     queryKey: ['historical-7d', sparkFrom, date],
     queryFn: () => api<HistoricalRangeResponse>(`/api/v1/reports/historical?from=${sparkFrom}&to=${date}`),
+    enabled: canSeeMonthTotals,
   })
   const sparkCarros = (sparkHist.data?.days ?? []).map((d) => Number(d.totalCars ?? 0))
   const sparkIngresos = (sparkHist.data?.days ?? []).map((d) => Number(d.revenueMxn ?? 0))
@@ -3195,7 +3196,7 @@ function EndOfDayScreen() {
               { k: 'Carros', v: daily ? String(daily.carsWashed) : '—', c: '#fff' },
               { k: 'Efectivo', v: daily ? money(daily.cashRevenue, 'MXN') : '—', c: '#86efac' },
               { k: 'Tarjeta + dep.', v: daily ? money((daily.cardRevenue ?? 0) + (daily.transferRevenue ?? 0), 'MXN') : '—', c: '#93c5fd' },
-              { k: 'Salidas', v: daily ? `−${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
+              { k: 'Salidas', v: daily ? `${totalSalidas > 0 ? '−' : ''}${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
             ].map((s) => (
               <div key={s.k} style={{ textAlign: 'right' }}>
                 <div className="tl2-mono-display" style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, color: s.c }}>{s.v}</div>
@@ -6710,7 +6711,7 @@ function TicketWorkspace({
                       )}
                       {filtered.map((emp, i) => {
                         const on = selectedIds.includes(emp.id)
-                        const initials = emp.fullName.split(' ').map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
+                        const initials = emp.fullName.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
                         return (
                           <button
                             key={emp.id}
@@ -9526,6 +9527,10 @@ function ReportsScreen() {
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [exportToast, setExportToast] = useState(false)
 
+  // Monthly, variance, washer performance and the Excel export are owner-only on the server.
+  const { hasRole } = useAuth()
+  const isOwner = hasRole('DUENO')
+
   const daily = useQuery({
     queryKey: ['reports-daily-range', from, to],
     queryFn: () => api<DailySummaryRange>(`/api/v1/reports/daily-summary?from=${from}&to=${to}`),
@@ -9536,18 +9541,22 @@ function ReportsScreen() {
       const [year, month] = from.split('-').map(Number)
       return api<MonthlySummary>(`/api/v1/reports/monthly?year=${year}&month=${month}`)
     },
+    enabled: isOwner,
   })
   const cashVariance = useQuery({
     queryKey: ['reports-cash-variance', from, to],
     queryFn: () => api<CashVarianceReport>(`/api/v1/reports/cash-variance?from=${from}&to=${to}`),
+    enabled: isOwner,
   })
   const performance = useQuery({
     queryKey: ['reports-employee-performance', from, to],
     queryFn: () => api<EmployeePerformanceReport>(`/api/v1/reports/employee-performance?from=${from}&to=${to}`),
+    enabled: isOwner,
   })
   const preview = useQuery({
     queryKey: ['reports-export-preview', exportType, from, to],
     queryFn: () => api<ExportPreview>(`/api/v1/reports/export/preview?type=${exportType}&from=${from}&to=${to}`),
+    enabled: isOwner,
   })
 
   const historical = useQuery({
@@ -9689,6 +9698,7 @@ function ReportsScreen() {
           </div>
         )}
 
+        {isOwner && (
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           <select
             className="tl-select"
@@ -9704,6 +9714,7 @@ function ReportsScreen() {
             Descargar Excel
           </Button>
         </div>
+        )}
       </div>
       {downloadError && <ErrorMessage message={downloadError} />}
 
@@ -9799,6 +9810,7 @@ function ReportsScreen() {
             </div>
           </Panel>
 
+          {isOwner && (<>
           <Panel title="Rendimiento de lavadores">
             <div className="overflow-hidden rounded-xl border border-border-soft">
               <table className="tl-tbl zebra">
@@ -9892,6 +9904,7 @@ function ReportsScreen() {
               </table>
             </div>
           </Panel>
+          </>)}
         </div>
 
         {/* Sticky dark "Resumen del periodo" sidecar — kit v3 */}
@@ -13013,7 +13026,7 @@ function staffHashTone(seed: string): string {
 }
 
 function staffNameInitials(name: string): string {
-  return name.split(/\s+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
+  return name.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 }
 
 function StaffReportScreen() {

@@ -72,6 +72,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/customers/**").hasRole("GERENTE")
                         .requestMatchers(HttpMethod.GET, "/api/v1/customers/**").hasRole("OPERADOR")
                         .requestMatchers("/api/v1/attendance/**").hasRole("OPERADOR")
+                        // The cashier needs the catalog and washer list to ring up tickets and take
+                        // attendance; EmployeeController strips pay and HR fields below GERENTE.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/employees/**", "/api/v1/service-types/**",
+                                "/api/v1/vehicle-sizes/**", "/api/v1/service-prices/**",
+                                "/api/v1/discounts/**").hasRole("OPERADOR")
                         .requestMatchers("/api/v1/employees/**", "/api/v1/service-types/**",
                                 "/api/v1/vehicle-sizes/**", "/api/v1/service-prices/**",
                                 "/api/v1/discounts/**").hasRole("GERENTE")

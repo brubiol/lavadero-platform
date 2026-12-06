@@ -2,6 +2,7 @@ package com.lavadero.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,14 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -370,6 +375,49 @@ class RbacSecurityIntegrationTest extends AbstractIntegrationTest {
                                       "amount": 100, "currency": "MXN",
                                       "effectiveFrom": "2026-01-01"
                                     }
+                                    """))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_allow_operador_to_read_catalog_needed_for_tickets() throws Exception {
+            for (String path : List.of("/api/v1/service-types", "/api/v1/vehicle-sizes",
+                    "/api/v1/service-prices", "/api/v1/discounts", "/api/v1/employees")) {
+                mvc.perform(get(path).header("Authorization", operadorToken))
+                        .andExpect(status().isOk());
+            }
+        }
+
+        @Test
+        void should_hide_employee_pay_and_hr_fields_when_operador_lists_employees() throws Exception {
+            mvc.perform(post("/api/v1/employees")
+                            .header("Authorization", duenoToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "RBAC Redacted Emp", "phone": "899-000-0009",
+                                     "baseWeeklySalary": 1500, "commissionRate": 30}
+                                    """))
+                    .andExpect(status().isCreated());
+
+            mvc.perform(get("/api/v1/employees").header("Authorization", operadorToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].fullName").value(contains("RBAC Redacted Emp")))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].baseWeeklySalary").value(contains(nullValue())))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].commissionRate").value(contains(nullValue())))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].phone").value(contains(nullValue())));
+
+            mvc.perform(get("/api/v1/employees").header("Authorization", gerenteToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].commissionRate").value(contains(notNullValue())));
+        }
+
+        @Test
+        void should_return_403_when_operador_updates_employee() throws Exception {
+            mvc.perform(patch("/api/v1/employees/1")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "Hijacked"}
                                     """))
                     .andExpect(status().isForbidden());
         }

@@ -56,6 +56,23 @@ class Phase9ReportsIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(header().exists("Content-Length"));
     }
 
+    @Test
+    void should_include_live_days_in_historical_range_when_no_snapshot_exists() throws Exception {
+        LocalDate date = LocalDate.of(2027, 3, 17);
+        Fixture fixture = fixture("P9H", date);
+        createTicket(fixture, fixture.employeeOneId());
+        createExpense(fixture, "30.00");
+
+        mvc.perform(get("/api/v1/reports/historical?from=2027-03-16&to=2027-03-18"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalDays").value(1))
+                .andExpect(jsonPath("$.totalCars").value(1))
+                .andExpect(jsonPath("$.totalRevenue").value(100.00))
+                .andExpect(jsonPath("$.totalExpenses").value(30.00))
+                .andExpect(jsonPath("$.days[0].date").value("2027-03-17"))
+                .andExpect(jsonPath("$.days[0].source").value("LIVE"));
+    }
+
     private Fixture fixture(String prefix, LocalDate businessDate) throws Exception {
         Long employeeOneId = createEmployee(prefix + " Ana");
         Long employeeTwoId = createEmployee(prefix + " Luis");

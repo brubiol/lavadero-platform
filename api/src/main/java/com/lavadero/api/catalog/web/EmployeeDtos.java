@@ -53,5 +53,12 @@ public final class EmployeeDtos {
                     employee.getAbsenceDayPenalty(), employee.isDoNotRehire(), employee.getDoNotRehireNote(),
                     employee.getCreatedAt(), employee.getUpdatedAt());
         }
+
+        public static EmployeeResponse withoutPayAndHr(Employee employee) {
+            return new EmployeeResponse(employee.getId(), employee.getFullName(), null,
+                    employee.isActive(), null, employee.getPayrollType(), null, null, null,
+                    employee.getPrimaryShift(), null, null, null, false, null,
+                    employee.getCreatedAt(), employee.getUpdatedAt());
+        }
     }
 }
