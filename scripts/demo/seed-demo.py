@@ -310,8 +310,13 @@ def money_for_day(day, bday, mat, ves, washers_today):
                                            "reason": "Adelanto de semana"})
 
 
+def opener(day):
+    """The cashier can only open today and take today's attendance; past days are a manager's backfill."""
+    return CASHIER if day == local_now().date() else MANAGER
+
+
 def attendance_for_day(day, washers, salaried, rainy):
-    as_user(CASHIER)
+    as_user(opener(day))
     present = []
     rest_washer = washers[day.toordinal() % len(washers)]
     for emp in washers + salaried:
@@ -379,7 +384,7 @@ def main():
     day = first_day
     while day <= today:
         rainy = rng.random() < 0.06 and day != today
-        as_user(CASHIER)
+        as_user(opener(day))
         bday = post("/api/v1/business-days/open", {"businessDate": day.isoformat()})["id"]
         mat = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "MATUTINO"})["id"]
         ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})["id"]
