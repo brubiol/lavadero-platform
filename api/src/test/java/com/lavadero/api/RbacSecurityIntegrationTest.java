@@ -424,6 +424,86 @@ class RbacSecurityIntegrationTest extends AbstractIntegrationTest {
     }
 
     // -------------------------------------------------------------------------
+    // Opening the day: the cashier works on today only; managers can fix other dates
+    // -------------------------------------------------------------------------
+
+    @Nested
+    class OpeningTheDay {
+
+        @Test
+        void should_return_403_when_operador_opens_a_past_business_day() throws Exception {
+            mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "2019-04-01"}
+                                    """))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_return_403_when_operador_opens_a_future_business_day() throws Exception {
+            mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "%s"}
+                                    """.formatted(LocalDate.now().plusDays(30))))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_return_403_when_operador_opens_a_shift_on_a_past_day() throws Exception {
+            MvcResult day = mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "2019-04-02"}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            long dayId = objectMapper.readTree(day.getResponse().getContentAsString()).get("id").asLong();
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "MATUTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isForbidden());
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "MATUTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isCreated());
+        }
+
+        @Test
+        void should_return_403_when_operador_records_attendance_for_another_day() throws Exception {
+            MvcResult emp = mvc.perform(post("/api/v1/employees")
+                            .header("Authorization", duenoToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "RBAC Attendance Emp"}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            long empId = objectMapper.readTree(emp.getResponse().getContentAsString()).get("id").asLong();
+
+            mvc.perform(post("/api/v1/attendance")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"employeeId": %d, "workDate": "2019-04-03", "status": "PRESENT"}
+                                    """.formatted(empId)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Tickets — OPERADOR can create and read; GERENTE can patch and void
     // -------------------------------------------------------------------------
 

@@ -931,7 +931,10 @@ type InvestigationFormValues = z.infer<typeof investigationSchema>
 // Use America/Monterrey (UTC-6, no DST) instead of toISOString() so the
 // "today" rollover follows local business hours, not UTC midnight.
 // Otherwise a cashier opening the day at 8pm would create tomorrow's row.
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date())
+function monterreyToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date())
+}
+const today = monterreyToday()
 
 const authStorageKey = 'lavadero.auth'
 
@@ -992,6 +995,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       throw new Error('Sesión expirada. Por favor vuelve a iniciar sesión.')
     }
     const body = await response.json().catch(() => ({}))
+    if (!body.error && response.status === 403) {
+      throw new Error('No tienes permiso para hacer esto. Pide ayuda a un gerente.')
+    }
     throw new Error(body.error || `Error ${response.status}`)
   }
   if (response.status === 204) {
@@ -1129,6 +1135,13 @@ function routeMeta(pathname: string) {
 function AppShell() {
   const { auth, logout } = useAuth()
   const location = useLocation()
+  // `today` is fixed at page load; reload once the Monterrey date rolls over.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (monterreyToday() !== today) window.location.reload()
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const instanceInfo = useInstanceInfo()
   const isOwner = auth?.user.role === 'DUENO' || auth?.user.role === 'ADMIN'
   const flaggedCount = useQuery({
@@ -1448,7 +1461,8 @@ function DayStatusCard() {
     },
   })
 
-  const canAct = hasRole('GERENTE')
+  // The cashier usually arrives first; the server only lets them open today's day and shifts.
+  const canAct = hasRole('OPERADOR')
 
   // ── State 1: No day open ────────────────────────────────────
   if (!day) {
@@ -13718,15 +13732,12 @@ function AttendanceScreen() {
 
   const { hasRole } = useAuth()
 
-  // Mark every active lavador Presente in one tap. Skips anyone already marked
-  // with a non-Presente status (descanso/enfermo/etc) to avoid clobbering it.
+  // Mark everyone not yet recorded as Presente in one tap. Anyone already marked
+  // (falta, descanso, enfermo...) is left alone: overwriting a falta would erase its pay penalty.
   const markAllPresent = () => {
-    const recordByEmployee = new Map<number, AttendanceRecord>()
-    for (const r of records.data ?? []) recordByEmployee.set(r.employeeId, r)
+    const recorded = new Set((records.data ?? []).map((r) => r.employeeId))
     for (const emp of activeEmployees) {
-      const cur = recordByEmployee.get(emp.id)
-      if (cur && (cur.status === 'PRESENT' || (!cur.absence && !cur.status))) continue
-      clockIn.mutate({ employeeId: emp.id, recordId: cur?.id })
+      if (!recorded.has(emp.id)) clockIn.mutate({ employeeId: emp.id })
     }
   }
 
@@ -13793,7 +13804,7 @@ function AttendanceScreen() {
         title="Asistencia"
         subtitle={
           <>
-            Marca quién vino hoy · Presente o Falta. Si quieres, ponle motivo a la falta.{' '}
+            Marca quién vino {date === today ? 'hoy' : 'ese día'} · Presente o Falta. Si quieres, ponle motivo a la falta.{' '}
             {hasRole('GERENTE') && (
               <NavLink to="/reporte-personal" className="font-semibold text-violet-600 no-underline hover:text-violet-700">
                 Reporte de personal →
@@ -13807,6 +13818,8 @@ function AttendanceScreen() {
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
+              disabled={!hasRole('GERENTE')}
+              title={hasRole('GERENTE') ? undefined : 'Solo un gerente puede corregir otros días'}
               className="tl-input"
               style={{ width: 160 }}
             />
@@ -13884,7 +13897,7 @@ function AttendanceScreen() {
             Lavador
           </span>
           <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-500)' }}>
-            Estado de hoy
+            {date === today ? 'Estado de hoy' : 'Estado del día'}
           </span>
         </div>
 
