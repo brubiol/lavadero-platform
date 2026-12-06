@@ -6,8 +6,7 @@
 #   2. restart demo-api (Flyway migrates, bootstrap creates demo-dueno)
 #   3. scrub.sql: empty everything but non-personal reference data, verify nothing real remains
 #   4. seed-demo.py: fictional history through the API
-#   5. backdate.sql: move created/audit timestamps back to the day each record belongs to,
-#      and fill the daily history the dashboards and AI read
+#   5. backdate.sql: move created/audit timestamps back to the day each record belongs to
 #   6. seed-demo.py in "ai" mode: AI alerts and the 7-day forecast,
 #      then start demo-web again. Today's tickets come from tick-demo.sh during the day.
 #
