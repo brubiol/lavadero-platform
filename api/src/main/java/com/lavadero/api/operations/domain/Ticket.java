@@ -276,6 +276,10 @@ public class Ticket extends AuditedEntity {
         return notes;
     }
 
+    public void setNotes(String notes) {
+        this.notes = notes == null || notes.isBlank() ? null : notes.trim();
+    }
+
     public List<TicketAssignment> getAssignments() {
         return assignments;
     }

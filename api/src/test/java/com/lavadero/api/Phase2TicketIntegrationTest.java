@@ -109,6 +109,33 @@ class Phase2TicketIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.vehicleDescription").value("Sentra blanco"));
     }
 
+    @Test
+    void should_keep_notes_when_ticket_is_created() throws Exception {
+        Fixture fixture = fixture("T2F", LocalDate.of(2026, 7, 6), "MXN", "120.00");
+
+        MvcResult result = mvc.perform(post("/api/v1/tickets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "businessDayId": %d,
+                                  "shiftId": %d,
+                                  "serviceTypeId": %d,
+                                  "vehicleSizeId": %d,
+                                  "currency": "MXN",
+                                  "employeeIds": [%d],
+                                  "notes": "  Cliente pide llantas brillosas  "
+                                }
+                                """.formatted(fixture.businessDayId(), fixture.shiftId(), fixture.serviceTypeId(),
+                                fixture.vehicleSizeId(), fixture.employeeOneId())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.notes").value("Cliente pide llantas brillosas"))
+                .andReturn();
+
+        mvc.perform(get("/api/v1/tickets/{id}", idFrom(result)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notes").value("Cliente pide llantas brillosas"));
+    }
+
     private Fixture fixture(String prefix, LocalDate businessDate, String currency, String amount) throws Exception {
         Long employeeOneId = createEmployee(prefix + " Juan");
         Long employeeTwoId = createEmployee(prefix + " Luis");
