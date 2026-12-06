@@ -511,6 +511,9 @@ html, body, #root { height: 100%; }
 .tl-btn-sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; }
 .tl-btn-lg { height: 44px; padding: 0 18px; font-size: 14.5px; border-radius: 11px; }
 .tl-btn-block { width: 100%; justify-content: center; }
+/* Two-line button: main label plus a smaller secondary one (demo role logins). */
+.tl-btn.tl-btn-stack { height: auto; padding: 7px 10px; flex-direction: column; justify-content: center; gap: 0; line-height: 1.25; }
+.tl-btn-stack .sub { font-size: 11px; font-weight: 500; color: var(--ink-400); }
 
 /* Subtle disabled state — slightly muted instead of gray washout */
 .tl-btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -663,6 +666,7 @@ html, body, #root { height: 100%; }
 .tl-banner .b-body { flex: 1; min-width: 0; }
 .tl-banner .b-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink-900); }
 .tl-banner .b-text  { font-size: 12.5px; margin-top: 2px; color: var(--ink-700); }
+.tl-banner .b-text-en { margin-top: 6px; color: var(--ink-500); font-style: italic; }
 .tl-banner.warn { background: linear-gradient(90deg, var(--warn-50), #fff 80%); border-color: var(--warn-100); }
 .tl-banner.warn .b-icon { background: var(--warn-100); color: var(--warn-700); }
 .tl-banner.info { background: linear-gradient(90deg, var(--info-50), #fff 80%); border-color: var(--info-100); }
