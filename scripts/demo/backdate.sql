@@ -19,12 +19,13 @@ SET opened_at = least(pg_temp.local_ts(business_date, '07:50'), now()),
     created_at = least(pg_temp.local_ts(business_date, '07:50'), now()),
     updated_at = least(pg_temp.local_ts(business_date, '07:50'), now());
 
+-- One shift at a time: Matutino's corte (14:08) comes after its last capture, then Vespertino opens.
 UPDATE shifts s
 SET opened_at = least(pg_temp.local_ts(d.business_date,
-                    CASE s.shift_type WHEN 'MATUTINO' THEN time '07:55' ELSE time '13:55' END), now()),
+                    CASE s.shift_type WHEN 'MATUTINO' THEN time '07:55' ELSE time '14:10' END), now()),
     closed_at = CASE WHEN s.closed_at IS NULL THEN NULL
                 ELSE least(pg_temp.local_ts(d.business_date,
-                    CASE s.shift_type WHEN 'MATUTINO' THEN time '14:05' ELSE time '20:10' END), now()) END
+                    CASE s.shift_type WHEN 'MATUTINO' THEN time '14:08' ELSE time '20:10' END), now()) END
 FROM business_days d
 WHERE d.id = s.business_day_id
   AND d.business_date < (now() - interval '6 hours')::date;

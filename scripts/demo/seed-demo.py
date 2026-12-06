@@ -233,7 +233,8 @@ def create_ticket(day, bday, shift_id, shift_type, washers_today, services, size
         "paymentMethod": weighted([("CASH", 78), ("CARD", 13), ("TRANSFER", 9)]),
         "employeeIds": rng.sample(washers_today, k=2 if size in ("GRANDE", "PERSONAL_M") and rng.random() < 0.5 else 1),
         "vehicleDescription": f"{rng.choice(CARS)} {rng.choice(COLORS)}",
-        "occurredAt": occurred_at or at_local(day, hour, rng.randint(0, 59)),
+        # Vespertino opens at 14:10 (see backdate.sql), so 2 p.m. afternoon cars come after that.
+        "occurredAt": occurred_at or at_local(day, hour, rng.randint(10 if hour == 14 else 0, 59)),
     }
     if rng.random() < 0.08 and size in ("CHICO", "SEDAN", "MEDIANO", "GRANDE"):
         extra = services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]
@@ -280,7 +281,7 @@ def close_shift(shift_id):
     post(f"/api/v1/shifts/{shift_id}/close", {"cashCountId": cash_count["id"], "closingReason": reason})
 
 
-def money_for_day(day, bday, mat, ves, washers_today):
+def money_for_day(day, bday, mat, washers_today):
     iso = day.isoformat()
     as_user(CASHIER)
     if day.weekday() in (1, 4):
@@ -300,9 +301,6 @@ def money_for_day(day, bday, mat, ves, washers_today):
         post("/api/v1/expenses", {"businessDayId": bday, "shiftId": mat, "expenseDate": iso,
                                   "category": "TELMEX", "amount": 499, "description": "Internet y teléfono"})
     as_user(MANAGER)
-    if day.weekday() >= 5:
-        post("/api/v1/withdrawals", {"businessDayId": bday, "shiftId": ves, "withdrawalDate": iso,
-                                     "amount": rng.choice([1000, 1500, 2000]), "reason": "Retiro a caja fuerte"})
     if rng.random() < 0.35:
         post("/api/v1/employee-advances", {"businessDayId": bday, "shiftId": mat, "advanceDate": iso,
                                            "employeeId": rng.choice(washers_today),
@@ -387,24 +385,31 @@ def main():
         as_user(opener(day))
         bday = post("/api/v1/business-days/open", {"businessDate": day.isoformat()})["id"]
         mat = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "MATUTINO"})["id"]
-        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})["id"]
         washers_today = attendance_for_day(day, washers, salaried, rainy)
         if day == today:
             break  # today's tickets come from the tick job, in real time
 
         count = tickets_for(day, rainy)
         morning = round(count * 0.55)
+        # One shift at a time, as at the store: Vespertino opens after Matutino's corte.
         as_user(CASHIER)
-        for i in range(count):
-            shift_id, shift_type = (mat, "MATUTINO") if i < morning else (ves, "VESPERTINO")
-            create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, names, prices, customers)
-        total += count
-
-        money_for_day(day, bday, mat, ves, washers_today)
+        for _ in range(morning):
+            create_ticket(day, bday, mat, "MATUTINO", washers_today, services, sizes, names, prices, customers)
+        money_for_day(day, bday, mat, washers_today)
         sell_products(day, product_ids, mat, washers_today)
-
         close_shift(mat)
+
+        as_user(opener(day))
+        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})["id"]
+        as_user(CASHIER)
+        for _ in range(count - morning):
+            create_ticket(day, bday, ves, "VESPERTINO", washers_today, services, sizes, names, prices, customers)
+        if day.weekday() >= 5:
+            as_user(MANAGER)
+            post("/api/v1/withdrawals", {"businessDayId": bday, "shiftId": ves, "withdrawalDate": day.isoformat(),
+                                         "amount": rng.choice([1000, 1500, 2000]), "reason": "Retiro a caja fuerte"})
         close_shift(ves)
+        total += count
         day += timedelta(days=1)
     log(f"{DAYS} days and {total} tickets created; today is open with no tickets yet")
 
@@ -437,7 +442,7 @@ def ai():
 
 
 def tick():
-    """Add 1-3 tickets stamped in the last half hour, and hand over shifts at 2 p.m."""
+    """Add 1-3 tickets stamped in the last half hour, and hand over to Vespertino at 2 p.m."""
     now = local_now()
     if not 8 <= now.hour < 20:
         log("outside business hours, nothing to add")
@@ -456,9 +461,13 @@ def tick():
     bday = days[0]["id"]
     shifts = {s["shiftType"]: s for s in get(f"/api/v1/shifts?business_day_id={bday}")}
     mat, ves = shifts.get("MATUTINO"), shifts.get("VESPERTINO")
-    if now.hour >= 14 and mat and mat["status"] == "OPEN":
-        close_shift(mat["id"])
-        log("morning shift closed")
+    if now.hour >= 14 and not ves:
+        if mat and mat["status"] == "OPEN":
+            close_shift(mat["id"])
+            log("morning shift closed")
+        as_user(CASHIER)
+        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})
+        log("afternoon shift opened")
     shift = mat if now.hour < 14 else ves
     if not shift or shift["status"] != "OPEN":
         log("no open shift right now (a visitor may have closed it)")
