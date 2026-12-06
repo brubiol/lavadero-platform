@@ -133,7 +133,14 @@ database, so it never sees real data. Every night `scripts/demo/reset-demo.sh`:
 1. recreates the demo database and restarts `demo-api` (Flyway migrates);
 2. runs `scrub.sql`, which empties every table except non-personal reference data
    (prices, products, promos, holidays, weather) and fails if anything real remains;
-3. runs `seed-demo.py`, about six weeks of fake activity created through the API.
+3. runs `seed-demo.py`, about six weeks of fake activity created through the API, each
+   action by the role that would do it (cashier, manager, owner);
+4. runs `backdate.sql`, which moves created/audit timestamps back to the day each record
+   belongs to, so Vigilancia and the audit trail read like a real six weeks.
+
+Today starts with no tickets. Every 30 minutes during business hours `tick-demo.sh` adds a
+few tickets stamped "now" and closes the morning shift at 2 p.m., so the dashboard fills
+up through the day and nothing is ever dated in the future.
 
 One time on the server, after adding a DNS A record `demo` → Elastic IP:
 
@@ -159,8 +166,11 @@ printf 'demo.turbolavado.org {\n\tencode gzip\n\treverse_proxy demo-web:80\n}\n'
   > /opt/lavadero/edge/sites/demo.caddy
 bash /opt/lavadero/release/scripts/deploy-host.sh
 bash /opt/lavadero/release/scripts/demo/reset-demo.sh
-( crontab -l 2>/dev/null; echo '0 10 * * * bash /opt/lavadero/release/scripts/demo/reset-demo.sh >> /opt/lavadero/backups/demo-reset.log 2>&1' ) | crontab -
+{ crontab -l 2>/dev/null | grep -v 'scripts/demo/' || true
+  echo '0 10 * * * bash /opt/lavadero/release/scripts/demo/reset-demo.sh >> /opt/lavadero/backups/demo-reset.log 2>&1'
+  echo '*/30 14-23,0-1 * * * bash /opt/lavadero/release/scripts/demo/tick-demo.sh >> /opt/lavadero/backups/demo-tick.log 2>&1'
+} | crontab -
 ```
 
-10:00 UTC is 4 a.m. in Reynosa. Keep `LAVADERO_AI_API_KEY` empty: the login is public,
+10:00 UTC is 4 a.m. in Reynosa; the tick runs 8:00-19:30 local (14:00-01:30 UTC). Keep `LAVADERO_AI_API_KEY` empty: the login is public,
 so the demo uses the free deterministic AI fallback. The nightly backup skips the demo.

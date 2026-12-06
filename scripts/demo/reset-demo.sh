@@ -5,7 +5,9 @@
 #   1. drop and recreate the demo database
 #   2. restart demo-api (Flyway migrates, bootstrap creates demo-dueno)
 #   3. scrub.sql: empty everything but non-personal reference data, verify nothing real remains
-#   4. seed-demo.py: fictional history through the API, then start demo-web again
+#   4. seed-demo.py: fictional history through the API
+#   5. backdate.sql: move created/audit timestamps back to the day each record belongs to,
+#      then start demo-web again. Today's tickets come from tick-demo.sh during the day.
 #
 # The instance name is hardcoded on purpose. This script must never be able to
 # touch a real business's database.
@@ -64,6 +66,9 @@ docker run --rm --network "${INSTANCE}_default" \
   -e API_URL="http://api:8080" \
   -e DEMO_PASSWORD="$DEMO_PASSWORD" \
   python:3.12-alpine python /demo/seed-demo.py
+
+log "backdating timestamps"
+docker exec -i "$PG" psql -U "$PGUSER" -d "$DB" -q < "$HERE/backdate.sql"
 
 log "starting $INSTANCE-web"
 "${COMPOSE[@]}" up -d web
