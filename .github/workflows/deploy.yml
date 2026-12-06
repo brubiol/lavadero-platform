@@ -14,7 +14,7 @@ env:
 jobs:
   # ── 1. Test ────────────────────────────────────────────────────────────────
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -31,7 +31,7 @@ jobs:
 
   # ── 2. E2E tests (Playwright) ─────────────────────────────────────────────
   test-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -76,7 +76,7 @@ jobs:
   # ── 3. Build & push images ─────────────────────────────────────────────────
   build:
     needs: [test, test-e2e]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -124,7 +124,7 @@ jobs:
   # business under /opt/lavadero/instances/. See docs/DEPLOY.md.
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main'
     environment: production
 
