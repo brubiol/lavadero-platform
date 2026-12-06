@@ -1577,13 +1577,9 @@ function DayStatusCard() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {canAct && !allShifts.some((s) => s.shiftType === 'VESPERTINO') && (
-              <Button kind="secondary" size="sm" onClick={() => openShiftMutation.mutate('VESPERTINO')} disabled={openShiftMutation.isPending}>
-                {openShiftMutation.isPending ? 'Abriendo...' : '+ Vespertino'}
-              </Button>
-            )}
-          </div>
+          {!allShifts.some((s) => s.shiftType === 'VESPERTINO') && (
+            <p className="text-[12px] text-ink-500">Haz el corte del turno para abrir el vespertino.</p>
+          )}
         </div>
       </div>
     </>

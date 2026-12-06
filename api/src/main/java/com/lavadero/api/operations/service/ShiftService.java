@@ -3,6 +3,7 @@ package com.lavadero.api.operations.service;
 import com.lavadero.api.operations.domain.BusinessDay;
 import com.lavadero.api.operations.domain.BusinessDayStatus;
 import com.lavadero.api.operations.domain.Shift;
+import com.lavadero.api.operations.domain.ShiftStatus;
 import com.lavadero.api.operations.repository.ShiftRepository;
 import com.lavadero.api.operations.web.ShiftDtos.OpenShiftRequest;
 import com.lavadero.api.security.CallerRoles;
@@ -30,6 +31,10 @@ public class ShiftService {
         }
         if (businessDay.getStatus() != BusinessDayStatus.OPEN) {
             throw new IllegalArgumentException("Business day must be OPEN to open a shift");
+        }
+        // One drawer, one shift at a time: with two open, a ticket's cash could land in either corte.
+        if (shifts.existsByBusinessDayIdAndStatus(request.businessDayId(), ShiftStatus.OPEN)) {
+            throw new IllegalArgumentException("Close the open shift (corte) before opening another");
         }
         if (shifts.existsByBusinessDayIdAndShiftType(request.businessDayId(), request.shiftType())) {
             throw new IllegalArgumentException("Shift already exists for business day and type");

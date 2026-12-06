@@ -479,6 +479,14 @@ class RbacSecurityIntegrationTest extends AbstractIntegrationTest {
                                     {"businessDayId": %d, "shiftType": "MATUTINO"}
                                     """.formatted(dayId)))
                     .andExpect(status().isCreated());
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "VESPERTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isBadRequest());
         }
 
         @Test
