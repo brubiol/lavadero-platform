@@ -28,3 +28,5 @@ volumes:
 networks:
   edge:
     name: lavadero-edge
+    # Created by deploy-host.sh before compose runs; shared with every instance.
+    external: true
