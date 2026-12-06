@@ -137,7 +137,7 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          source: docker-compose.prod.yml,docker-compose.edge.yml,Caddyfile,scripts/deploy-host.sh,scripts/backup-offsite.sh,scripts/restore-db.sh,scripts/setup-secrets.sh
+          source: docker-compose.prod.yml,docker-compose.edge.yml,Caddyfile,scripts/deploy-host.sh,scripts/backup-offsite.sh,scripts/restore-db.sh,scripts/setup-secrets.sh,scripts/demo/scrub.sql,scripts/demo/seed-demo.py,scripts/demo/reset-demo.sh
           target: /opt/lavadero/release/
 
       - name: Deploy and verify health

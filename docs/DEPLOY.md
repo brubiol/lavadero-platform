@@ -108,3 +108,44 @@ bash /opt/lavadero/release/scripts/deploy-host.sh
 
 Point `otro.example.com` (or a subdomain like `otro.turbolavado.org`) at the same IP.
 Each instance uses about 1 GB RAM; the 12 GB VM fits several.
+
+## Public demo (`demo.turbolavado.org`)
+
+A separate instance named `demo` with fictional data, one-click logins per role and a
+"datos ficticios" banner. It shares the VM with the real business but has its own
+database, so it never sees real data. Every night `scripts/demo/reset-demo.sh`:
+
+1. recreates the demo database and restarts `demo-api` (Flyway migrates);
+2. runs `scrub.sql`, which empties every table except non-personal reference data
+   (prices, products, promos, holidays, weather) and fails if anything real remains;
+3. runs `seed-demo.py`, about six weeks of fake activity created through the API.
+
+One time on the VM, after adding a DNS A record `demo` → VM IP:
+
+```bash
+mkdir -p /opt/lavadero/instances/demo
+cat > /opt/lavadero/instances/demo/.env <<EOF
+LAVADERO_INSTANCE=demo
+LAVADERO_DOMAIN=demo.turbolavado.org
+POSTGRES_DB=lavadero
+POSTGRES_USER=lavadero
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+LAVADERO_JWT_SECRET=$(openssl rand -hex 32)
+LAVADERO_DEMO_MODE=true
+LAVADERO_DEMO_PASSWORD=<public demo password, shown on the login page>
+LAVADERO_BOOTSTRAP_USERNAME=demo-dueno
+LAVADERO_BOOTSTRAP_PASSWORD=<same public demo password>
+LAVADERO_BOOTSTRAP_FULL_NAME=Dueño Demo
+LAVADERO_ADMIN_ENABLED=false
+LAVADERO_AI_API_KEY=
+EOF
+chmod 600 /opt/lavadero/instances/demo/.env
+printf 'demo.turbolavado.org {\n\tencode gzip\n\treverse_proxy demo-web:80\n}\n' \
+  > /opt/lavadero/edge/sites/demo.caddy
+bash /opt/lavadero/release/scripts/deploy-host.sh
+bash /opt/lavadero/release/scripts/demo/reset-demo.sh
+( crontab -l 2>/dev/null; echo '0 10 * * * bash /opt/lavadero/release/scripts/demo/reset-demo.sh >> /opt/lavadero/backups/demo-reset.log 2>&1' ) | crontab -
+```
+
+10:00 UTC is 4 a.m. in Reynosa. Keep `LAVADERO_AI_API_KEY` empty: the login is public,
+so the demo uses the free deterministic AI fallback. The nightly backup skips the demo.
