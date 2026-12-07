@@ -1098,9 +1098,12 @@ function DemoBanner() {
   return (
     <div className="tl-banner warn mb-4" role="status" data-testid="demo-banner">
       <div className="b-body">
-        <div className="b-title">Demo con datos ficticios</div>
+        <div className="b-title">Demo con datos ficticios · Demo with fictional data</div>
         <div className="b-text">
           Negocio, empleados y clientes son inventados. Puedes crear, editar y cerrar lo que quieras: todo se reinicia cada noche.
+        </div>
+        <div className="b-text b-text-en" lang="en">
+          Built for a Spanish-speaking car wash in Reynosa, MX. Everything here is made up, so click anything: it resets every night.
         </div>
       </div>
     </div>
@@ -1111,6 +1114,13 @@ const DEMO_ROLE_LABEL: Record<AuthRole, string> = {
   DUENO: 'Dueño',
   GERENTE: 'Gerente',
   OPERADOR: 'Operador',
+  ADMIN: 'Admin',
+}
+
+const DEMO_ROLE_LABEL_EN: Record<AuthRole, string> = {
+  DUENO: 'Owner',
+  GERENTE: 'Manager',
+  OPERADOR: 'Cashier',
   ADMIN: 'Admin',
 }
 
@@ -1364,7 +1374,7 @@ function LoginScreen() {
             <div className="my-6 flex items-center gap-3 text-[11px] text-ink-400">
               <div className="h-px flex-1 bg-border-soft" />
               <span className="font-semibold uppercase tracking-wider">
-                {demoAccounts.length > 0 ? 'entrar a la demo como' : 'roles disponibles'}
+                {demoAccounts.length > 0 ? 'entrar a la demo como · sign in as' : 'roles disponibles'}
               </span>
               <div className="h-px flex-1 bg-border-soft" />
             </div>
@@ -1378,8 +1388,10 @@ function LoginScreen() {
                     disabled={loading}
                     onClick={() => void attemptLogin(account.username, account.password)}
                     testId={`demo-login-${account.role.toLowerCase()}`}
+                    className="tl-btn-stack"
                   >
                     {DEMO_ROLE_LABEL[account.role]}
+                    <span className="sub" lang="en">{DEMO_ROLE_LABEL_EN[account.role]}</span>
                   </Button>
                 ))}
               </div>

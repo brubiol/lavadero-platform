@@ -9,6 +9,14 @@ Env:
   API_URL        default http://localhost:8080
   DEMO_PASSWORD  required; shared public password of the demo-* accounts
   DEMO_DAYS      days of history before today (default 42)
+  SEED_MODE      "tick" adds a few tickets for right now instead of seeding
+                 (run every 30 minutes during business hours); "ai" runs the
+                 AI alerts and forecast (after backdate.sql)
+
+Each role does its own work (cashier: tickets, expenses, cash counts; manager:
+withdrawals, advances, shift close; owner: payroll), so the audit trail and the
+Vigilancia screen look like a real week. Today starts empty: tickets are added by
+the tick job as the day goes, so nothing is ever stamped in the future.
 """
 
 import json
@@ -29,6 +37,8 @@ LOCAL_UTC_OFFSET = timedelta(hours=-6)
 
 rng = random.Random(20261206)
 token = None
+tokens = {}
+OWNER, MANAGER, CASHIER = "demo-dueno", "demo-gerente", "demo-operador"
 
 
 def log(msg):
@@ -83,7 +93,19 @@ def login(username):
     global token
     token = None
     resp = post("/api/v1/auth/login", {"username": username, "password": PASSWORD})
-    token = resp["accessToken"]
+    tokens[username] = resp["accessToken"]
+    token = tokens[username]
+
+
+def as_user(username):
+    global token
+    if username not in tokens:
+        login(username)
+    token = tokens[username]
+
+
+def local_now():
+    return datetime.now(timezone.utc) + LOCAL_UTC_OFFSET
 
 
 # ── Fictional roster ─────────────────────────────────────────────────────────
@@ -151,9 +173,13 @@ def create_employees():
 
 
 def catalog():
-    services = {s["code"]: s["id"] for s in get("/api/v1/service-types")}
+    service_types = get("/api/v1/service-types")
+    services = {s["code"]: s["id"] for s in service_types}
+    names = {s["id"]: s["name"] for s in service_types}
     sizes = {s["code"]: s["id"] for s in get("/api/v1/vehicle-sizes")}
-    return services, sizes
+    prices = {(p["serviceTypeId"], p["vehicleSizeId"]): float(p["amount"])
+              for p in get(f"/api/v1/service-prices?effective_on={date.today().isoformat()}")}
+    return services, sizes, names, prices
 
 
 def stock_products(start_day):
@@ -190,7 +216,8 @@ def tickets_for(day, rainy):
     return count
 
 
-def create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, customers):
+def create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, names, prices, customers,
+                  occurred_at=None):
     service = weighted([("LAV_ASPIRADO", 62), ("LAV_EXTERIOR", 22), ("ASPIRADO", 9), ("PRESION", 4)])
     size = weighted([("CHICO", 28), ("SEDAN", 24), ("MEDIANO", 26), ("GRANDE", 16),
                      ("MOTO", 3), ("PERSONAL_M", 3)])
@@ -206,10 +233,19 @@ def create_ticket(day, bday, shift_id, shift_type, washers_today, services, size
         "paymentMethod": weighted([("CASH", 78), ("CARD", 13), ("TRANSFER", 9)]),
         "employeeIds": rng.sample(washers_today, k=2 if size in ("GRANDE", "PERSONAL_M") and rng.random() < 0.5 else 1),
         "vehicleDescription": f"{rng.choice(CARS)} {rng.choice(COLORS)}",
-        "occurredAt": at_local(day, hour, rng.randint(0, 59)),
+        # Vespertino opens at 14:10 (see backdate.sql), so 2 p.m. afternoon cars come after that.
+        "occurredAt": occurred_at or at_local(day, hour, rng.randint(10 if hour == 14 else 0, 59)),
     }
     if rng.random() < 0.08 and size in ("CHICO", "SEDAN", "MEDIANO", "GRANDE"):
-        body["extraServiceTypeIds"] = [services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]]
+        extra = services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]
+        body["extraServiceTypeIds"] = [extra]
+        # Same as the capture screen: the server stores add-ons as lines but charges
+        # base + add-ons only through priceOverride, with a "+ Name" note.
+        base = prices.get((body["serviceTypeId"], body["vehicleSizeId"]))
+        add = prices.get((extra, body["vehicleSizeId"]))
+        if base is not None and add is not None:
+            body["priceOverride"] = base + add
+            body["notes"] = f"+ {names[extra]}"
     if rng.random() < 0.12:
         body["customerId"] = rng.choice(customers)
     if rng.random() < 0.012:
@@ -229,6 +265,7 @@ def denominations(amount):
 
 
 def close_shift(shift_id):
+    as_user(CASHIER)
     summary = get(f"/api/v1/shifts/{shift_id}/close-summary")
     expected = float(summary.get("expectedCash") or 0)
     roll = rng.random()
@@ -240,11 +277,13 @@ def close_shift(shift_id):
         reason = rng.choice(["Cambio mal entregado", "Error al cobrar", "Faltante sin explicar"])
     elif variance > 0:
         reason = "Sobrante de propinas"
+    as_user(MANAGER)
     post(f"/api/v1/shifts/{shift_id}/close", {"cashCountId": cash_count["id"], "closingReason": reason})
 
 
-def money_for_day(day, bday, mat, ves, washers_today):
+def money_for_day(day, bday, mat, washers_today):
     iso = day.isoformat()
+    as_user(CASHIER)
     if day.weekday() in (1, 4):
         post("/api/v1/expenses", {"businessDayId": bday, "shiftId": mat, "expenseDate": iso,
                                   "category": "GARRAFON_DE_AGUA", "amount": 90, "description": "Garrafones"})
@@ -261,9 +300,7 @@ def money_for_day(day, bday, mat, ves, washers_today):
     if day.day == 10:
         post("/api/v1/expenses", {"businessDayId": bday, "shiftId": mat, "expenseDate": iso,
                                   "category": "TELMEX", "amount": 499, "description": "Internet y teléfono"})
-    if day.weekday() >= 5:
-        post("/api/v1/withdrawals", {"businessDayId": bday, "shiftId": ves, "withdrawalDate": iso,
-                                     "amount": rng.choice([1000, 1500, 2000]), "reason": "Retiro a caja fuerte"})
+    as_user(MANAGER)
     if rng.random() < 0.35:
         post("/api/v1/employee-advances", {"businessDayId": bday, "shiftId": mat, "advanceDate": iso,
                                            "employeeId": rng.choice(washers_today),
@@ -271,7 +308,13 @@ def money_for_day(day, bday, mat, ves, washers_today):
                                            "reason": "Adelanto de semana"})
 
 
+def opener(day):
+    """The cashier can only open today and take today's attendance; past days are a manager's backfill."""
+    return CASHIER if day == local_now().date() else MANAGER
+
+
 def attendance_for_day(day, washers, salaried, rainy):
+    as_user(opener(day))
     present = []
     rest_washer = washers[day.toordinal() % len(washers)]
     for emp in washers + salaried:
@@ -296,6 +339,7 @@ def attendance_for_day(day, washers, salaried, rainy):
 
 
 def sell_products(day, product_ids, shift_id, washers_today):
+    as_user(MANAGER)
     for _ in range(rng.randint(1, 5)):
         sku = rng.choice(list(product_ids))
         post("/api/v1/inventory/sales", {"productId": product_ids[sku], "quantity": rng.randint(1, 2),
@@ -304,6 +348,7 @@ def sell_products(day, product_ids, shift_id, washers_today):
 
 
 def payroll(first_day, today):
+    as_user(OWNER)
     start = first_day + timedelta(days=(6 - first_day.weekday()) % 7)  # first Sunday in the window
     this_week = today - timedelta(days=(today.weekday() + 1) % 7)
     while start <= this_week:
@@ -322,14 +367,14 @@ def main():
     if not PASSWORD:
         sys.exit("DEMO_PASSWORD is required")
     wait_for_api()
-    login("demo-dueno")
+    login(OWNER)
     ensure_users()
 
-    today = date.today() if "SEED_TODAY" not in os.environ else date.fromisoformat(os.environ["SEED_TODAY"])
+    today = local_now().date() if "SEED_TODAY" not in os.environ else date.fromisoformat(os.environ["SEED_TODAY"])
     first_day = today - timedelta(days=DAYS)
 
     washers, salaried = create_employees()
-    services, sizes = catalog()
+    services, sizes, names, prices = catalog()
     product_ids = stock_products(first_day)
     customers = create_customers(services, sizes)
 
@@ -337,42 +382,111 @@ def main():
     day = first_day
     while day <= today:
         rainy = rng.random() < 0.06 and day != today
+        as_user(opener(day))
         bday = post("/api/v1/business-days/open", {"businessDate": day.isoformat()})["id"]
         mat = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "MATUTINO"})["id"]
-        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})["id"]
         washers_today = attendance_for_day(day, washers, salaried, rainy)
+        if day == today:
+            break  # today's tickets come from the tick job, in real time
 
         count = tickets_for(day, rainy)
         morning = round(count * 0.55)
-        for i in range(count):
-            shift_id, shift_type = (mat, "MATUTINO") if i < morning else (ves, "VESPERTINO")
-            create_ticket(day, bday, shift_id, shift_type, washers_today, services, sizes, customers)
-        total += count
-
-        money_for_day(day, bday, mat, ves, washers_today)
+        # One shift at a time, as at the store: Vespertino opens after Matutino's corte.
+        as_user(CASHIER)
+        for _ in range(morning):
+            create_ticket(day, bday, mat, "MATUTINO", washers_today, services, sizes, names, prices, customers)
+        money_for_day(day, bday, mat, washers_today)
         sell_products(day, product_ids, mat, washers_today)
-
         close_shift(mat)
-        if day != today:  # leave today's afternoon open so visitors can capture tickets
-            close_shift(ves)
+
+        as_user(opener(day))
+        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})["id"]
+        as_user(CASHIER)
+        for _ in range(count - morning):
+            create_ticket(day, bday, ves, "VESPERTINO", washers_today, services, sizes, names, prices, customers)
+        if day.weekday() >= 5:
+            as_user(MANAGER)
+            post("/api/v1/withdrawals", {"businessDayId": bday, "shiftId": ves, "withdrawalDate": day.isoformat(),
+                                         "amount": rng.choice([1000, 1500, 2000]), "reason": "Retiro a caja fuerte"})
+        close_shift(ves)
+        total += count
         day += timedelta(days=1)
-    log(f"{DAYS + 1} days and {total} tickets created")
+    log(f"{DAYS} days and {total} tickets created; today is open with no tickets yet")
 
     payroll(first_day, today)
 
     # A real owner would have reviewed old flags already; leave only the newest pending.
+    as_user(OWNER)
     flagged = sorted(get("/api/v1/audit-events/flagged"), key=lambda e: e["id"])
     for event in flagged[:-4]:
         post(f"/api/v1/audit-events/{event['id']}/review")
     log(f"{max(0, len(flagged) - 4)} older flagged events marked reviewed")
 
-    try:
-        post(f"/api/v1/ai/alerts/run?from={(today - timedelta(days=7)).isoformat()}&to={today.isoformat()}")
-        log("AI alerts generated")
-    except RuntimeError as err:
-        log(f"AI alerts skipped: {err}")
     log("done")
 
 
+def ai():
+    """Run alerts and the forecast once backdate.sql has filled the daily history they read."""
+    wait_for_api()
+    yesterday = local_now().date() - timedelta(days=1)
+    as_user(OWNER)
+    for label, path in [
+        ("AI alerts", f"/api/v1/ai/alerts/run?from={(yesterday - timedelta(days=6)).isoformat()}&to={yesterday.isoformat()}"),
+        ("7-day forecast", "/api/v1/ai/forecast/run?days=7"),
+    ]:
+        try:
+            post(path)
+            log(f"{label} generated")
+        except RuntimeError as err:
+            log(f"{label} skipped: {err}")
+
+
+def tick():
+    """Add 1-3 tickets stamped in the last half hour, and hand over to Vespertino at 2 p.m."""
+    now = local_now()
+    if not 8 <= now.hour < 20:
+        log("outside business hours, nothing to add")
+        return
+    rng.seed(time.time_ns())
+    wait_for_api()
+    today = now.date()
+
+    as_user(MANAGER)
+    services, sizes, names, prices = catalog()
+    washers = {e["id"] for e in get("/api/v1/employees?active=true") if e["payrollType"] == "COMMISSION"}
+    days = get(f"/api/v1/business-days?from={today}&to={today}")
+    if not days:
+        log("no business day for today; waiting for the nightly reset")
+        return
+    bday = days[0]["id"]
+    shifts = {s["shiftType"]: s for s in get(f"/api/v1/shifts?business_day_id={bday}")}
+    mat, ves = shifts.get("MATUTINO"), shifts.get("VESPERTINO")
+    if now.hour >= 14 and not ves:
+        if mat and mat["status"] == "OPEN":
+            close_shift(mat["id"])
+            log("morning shift closed")
+        as_user(CASHIER)
+        ves = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "VESPERTINO"})
+        log("afternoon shift opened")
+    shift = mat if now.hour < 14 else ves
+    if not shift or shift["status"] != "OPEN":
+        log("no open shift right now (a visitor may have closed it)")
+        return
+
+    as_user(CASHIER)
+    present = [a["employeeId"] for a in get(f"/api/v1/attendance?date={today}")
+               if a["status"] == "PRESENT" and a["employeeId"] in washers] or list(washers)
+    customers = [c["id"] for c in get("/api/v1/customers")]
+    count = rng.randint(2, 3) if today.weekday() >= 5 else rng.randint(1, 2)
+    utc_now = datetime.now(timezone.utc)
+    for _ in range(count):
+        stamp = (utc_now - timedelta(minutes=rng.randint(0, 28))).isoformat().replace("+00:00", "Z")
+        create_ticket(today, bday, shift["id"], shift["shiftType"], present, services, sizes, names, prices,
+                      customers, occurred_at=stamp)
+    log(f"{count} tickets added to {shift['shiftType']}")
+
+
 if __name__ == "__main__":
-    main()
+    if not PASSWORD:
+        sys.exit("DEMO_PASSWORD is required")
+    {"tick": tick, "ai": ai}.get(os.environ.get("SEED_MODE", ""), main)()

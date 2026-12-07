@@ -12,6 +12,17 @@
 
 **Status:** v1 feature-complete, designed with the owner against the business's real 2025–2026 records, and preparing for go-live at the store. It runs on a single AWS EC2 instance.
 
+### Live demo: [demo.turbolavado.org](https://demo.turbolavado.org)
+
+One click signs you in as the owner, manager or cashier (password `lavado-demo`); each role sees only what the server lets it do. The business, staff and six weeks of history are fictional and rebuilt every night, so create, edit and close whatever you like. The screens are in Spanish because the staff who use them speak Spanish; the code, API and docs are in English.
+
+Things worth trying:
+- **As the cashier (Operador):** ring up a ticket with an add-on and two washers, then try to void it. The server refuses; voids take a manager.
+- **As the manager (Gerente):** void that ticket (a reason is required), record a cash withdrawal, and close the morning shift with a drawer count that comes out short.
+- **As the owner (Dueño):** open *Vigilancia* to see who voids, comps and edits the most; open *Análisis IA* for the daily brief, the 7-day demand forecast and the analyst chat.
+
+The demo runs without an LLM API key, so the AI screens use the deterministic local provider: the numbers are real, the wording is templated.
+
 > **¿Eres dueño, gerente u operador?** La guía de uso en español está en **[docs/GUIA-DE-USO.md](docs/GUIA-DE-USO.md)**.
 
 ---
@@ -19,7 +30,7 @@
 | | |
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) | ![New ticket](docs/screenshots/nuevo-ticket.png) |
-| **Dashboard:** today's cars, revenue, open shift and recent tickets at a glance. | **New ticket:** server-resolved pricing by service and vehicle size, add-ons, courtesy and prepaid-package redemption. |
+| **Dashboard:** a day's cars, revenue, cash vs. card and transfer, expenses and whether the drawer count balanced. | **New ticket:** server-resolved pricing by service and vehicle size, add-ons, courtesy and prepaid-package redemption. |
 | ![Ticket detail](docs/screenshots/ticket-detalle.png) | ![Vigilancia](docs/screenshots/vigilancia.png) |
 | **Ticket detail:** full price math (base, add-ons, total) and each washer's estimated per-car pay. | **Vigilancia (owner only):** anti-theft patterns per user, covering courtesies, voids, quick edits after capture, cash shortages and after-hours actions. |
 
@@ -58,7 +69,7 @@ Each point links to the code that backs it.
   - The only row it ever writes is its own `ai_insights` record (see [`AiInsightService`](api/src/main/java/com/lavadero/api/ai/service/AiInsightService.java)).
   - A deterministic local provider keeps tests and CI independent of any LLM.
 - **Tests run against real Postgres.**
-  - 192 integration tests across 30 classes use Testcontainers. There's no H2 and no mocked repositories.
+  - 190+ integration tests across 30 classes use Testcontainers. There's no H2 and no mocked repositories.
   - [`ExcelOperationFlowsIntegrationTest`](api/src/test/java/com/lavadero/api/ExcelOperationFlowsIntegrationTest.java) drives a full business day through the REST API, then opens the exported `.xlsx` and checks every total against the live report.
 - **Migrations are forward-only.**
   - There are 62 Flyway versions, and an applied migration is never edited. Reference data lives in migrations, not in startup code.
@@ -107,7 +118,7 @@ Instructing the prompt not to write data isn't enforcement. Instead, the model o
 Migration V40 adds `debt_payments`, the cash side, alongside a `PAYMENT` ledger entry, the accounting side. The corte formula was updated in the same commit, so a repayment raises expected cash and lowers the washer's debt atomically. Integration tests cover both sides.
 
 **4. "Don't lose the history."**
-`historical_daily_snapshots` (V10–V11) holds 493 days of the owner's 2025–2026 spreadsheet numbers, and the reports service merges them with live data. From day one the owner can compare this Tuesday to every previous Tuesday.
+`historical_daily_snapshots` (V10–V11) holds 493 days of the owner's 2025–2026 spreadsheet numbers. The reports service fills every later day from the live ledgers, so dashboards, the AI brief's baselines and the forecast read one continuous series. From day one the owner can compare this Tuesday to every previous Tuesday.
 
 **5. "Where did this price come from, and what did the washer earn?"**
 Add-ons used to be folded into an opaque price override. They are now server-priced `ticket_extras` (V61), so the ticket view reconstructs base → add-ons → total. It also shows each washer's estimated pay, which is a flat amount per car split by share, not a percentage of the sale. That model was verified against `PayrollService`, not assumed. See [`TicketDtos`](api/src/main/java/com/lavadero/api/operations/web/TicketDtos.java).
@@ -141,7 +152,7 @@ Customers can keep a car on file and buy a block of prepaid washes (V62). A pack
 - About 15.9k lines of Java and 15.3k lines of TypeScript.
 - 18 backend bounded contexts and 16 frontend routes.
 - 62 Flyway versions (V1–V62; the gaps in numbering are intentional).
-- 192 backend integration tests and 9 Playwright end-to-end specs.
+- 190+ backend integration tests and 9 Playwright end-to-end specs.
 
 ---
 
@@ -163,13 +174,23 @@ cd web && npm install && npm run dev  # web on :5173
 Tests:
 
 ```bash
-./mvnw -f api/pom.xml verify          # 192 integration tests on Testcontainers
+./mvnw -f api/pom.xml verify          # integration tests on Testcontainers
 ./scripts/e2e.sh                      # Playwright against an isolated stack (ports 5433/8090)
 ```
 
 ## Deploying
 
 Production runs on one AWS EC2 ARM instance (`t4g.medium`), with no managed services. Pushing to `main` runs the tests, builds multi-arch images and deploys over SSH, with a health check gating the rollout. Adding a second business takes two commands on the VM. The full runbook is in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+
+## Known limitations
+
+Deliberate trade-offs and open items, so nobody has to discover them in the code:
+
+- **One business per deployment.** Every table carries `tenant_id`, but it is fixed to `1`; each business gets its own app copy and database instead of shared-database multi-tenancy.
+- **Add-on totals reach the server as a price override.** The add-ons themselves are stored and priced as `ticket_extras`, but the charged total still travels as an override, so Vigilancia counts every add-on ticket as one. Resolving the total entirely on the server is the next fix.
+- **The frontend is one large `App.tsx`.** It grew screen by screen alongside the owner's feedback; splitting it into route modules is mechanical work that hasn't been worth pausing features for.
+- **Observability is a health check.** Spring Boot Actuator plus container logs; metrics and dashboards (Prometheus/Grafana) are planned for v2.
+- **No message broker.** Everything is a synchronous monolith on purpose; an outbox + Kafka is the plan if a second consumer of events ever appears.
 
 ## Documentation
 
