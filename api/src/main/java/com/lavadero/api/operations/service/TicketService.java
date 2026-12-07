@@ -131,6 +131,7 @@ public class TicketService {
         if (request.internalRef() != null && !request.internalRef().isBlank()) {
             ticket.setInternalRef(request.internalRef().trim());
         }
+        ticket.setNotes(request.notes());
         if (!courtesy && request.priceOverride() != null && request.priceOverride().compareTo(ZERO) >= 0) {
             ticket.setPriceOverride(request.priceOverride().setScale(2, RoundingMode.HALF_UP));
         }
