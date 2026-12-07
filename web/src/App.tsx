@@ -661,6 +661,12 @@ type AiStatusResponse = {
   detail: string | null
 }
 
+type AiModelSelection = { provider: string; model: string }
+
+type AiProviderOption = { id: string; label: string; configured: boolean; models: string[] }
+
+type AiModelsResponse = { current: AiModelSelection; providers: AiProviderOption[] }
+
 type ChatMessage =
   | { id: string; role: 'user'; text: string; mode: 'quick' | 'deep'; ts: number }
   | { id: string; role: 'assistant'; mode: 'quick'; data: AnalystChatResponse; ts: number }
@@ -931,7 +937,10 @@ type InvestigationFormValues = z.infer<typeof investigationSchema>
 // Use America/Monterrey (UTC-6, no DST) instead of toISOString() so the
 // "today" rollover follows local business hours, not UTC midnight.
 // Otherwise a cashier opening the day at 8pm would create tomorrow's row.
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date())
+function monterreyToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey' }).format(new Date())
+}
+const today = monterreyToday()
 
 const authStorageKey = 'lavadero.auth'
 
@@ -992,6 +1001,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       throw new Error('Sesión expirada. Por favor vuelve a iniciar sesión.')
     }
     const body = await response.json().catch(() => ({}))
+    if (!body.error && response.status === 403) {
+      throw new Error('No tienes permiso para hacer esto. Pide ayuda a un gerente.')
+    }
     throw new Error(body.error || `Error ${response.status}`)
   }
   if (response.status === 204) {
@@ -1139,6 +1151,13 @@ function routeMeta(pathname: string) {
 function AppShell() {
   const { auth, logout } = useAuth()
   const location = useLocation()
+  // `today` is fixed at page load; reload once the Monterrey date rolls over.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (monterreyToday() !== today) window.location.reload()
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const instanceInfo = useInstanceInfo()
   const isOwner = auth?.user.role === 'DUENO' || auth?.user.role === 'ADMIN'
   const flaggedCount = useQuery({
@@ -1460,7 +1479,8 @@ function DayStatusCard() {
     },
   })
 
-  const canAct = hasRole('GERENTE')
+  // The cashier usually arrives first; the server only lets them open today's day and shifts.
+  const canAct = hasRole('OPERADOR')
 
   // ── State 1: No day open ────────────────────────────────────
   if (!day) {
@@ -1575,13 +1595,9 @@ function DayStatusCard() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {canAct && !allShifts.some((s) => s.shiftType === 'VESPERTINO') && (
-              <Button kind="secondary" size="sm" onClick={() => openShiftMutation.mutate('VESPERTINO')} disabled={openShiftMutation.isPending}>
-                {openShiftMutation.isPending ? 'Abriendo...' : '+ Vespertino'}
-              </Button>
-            )}
-          </div>
+          {!allShifts.some((s) => s.shiftType === 'VESPERTINO') && (
+            <p className="text-[12px] text-ink-500">Haz el corte del turno para abrir el vespertino.</p>
+          )}
         </div>
       </div>
     </>
@@ -1670,7 +1686,7 @@ type CustomerPackage = {
 }
 
 function cliInitials(name: string) {
-  return name.split(/\s+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
+  return name.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 }
 function cliColor(name: string) {
   const palette = ['#7c3aed', '#0891b2', '#16a34a', '#d97706', '#db2777', '#0ea5e9', '#dc2626', '#65a30d']
@@ -2639,6 +2655,7 @@ function Dashboard() {
   const sparkHist = useQuery({
     queryKey: ['historical-7d', sparkFrom, date],
     queryFn: () => api<HistoricalRangeResponse>(`/api/v1/reports/historical?from=${sparkFrom}&to=${date}`),
+    enabled: canSeeMonthTotals,
   })
   const sparkCarros = (sparkHist.data?.days ?? []).map((d) => Number(d.totalCars ?? 0))
   const sparkIngresos = (sparkHist.data?.days ?? []).map((d) => Number(d.revenueMxn ?? 0))
@@ -3201,7 +3218,7 @@ function EndOfDayScreen() {
               { k: 'Carros', v: daily ? String(daily.carsWashed) : '—', c: '#fff' },
               { k: 'Efectivo', v: daily ? money(daily.cashRevenue, 'MXN') : '—', c: '#86efac' },
               { k: 'Tarjeta + dep.', v: daily ? money((daily.cardRevenue ?? 0) + (daily.transferRevenue ?? 0), 'MXN') : '—', c: '#93c5fd' },
-              { k: 'Salidas', v: daily ? `−${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
+              { k: 'Salidas', v: daily ? `${totalSalidas > 0 ? '−' : ''}${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
             ].map((s) => (
               <div key={s.k} style={{ textAlign: 'right' }}>
                 <div className="tl2-mono-display" style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, color: s.c }}>{s.v}</div>
@@ -3389,6 +3406,8 @@ function AiScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [showPrompts, setShowPrompts] = useState(false)
+  // '' = use the saved default; otherwise "provider|model" for this conversation only.
+  const [chatModel, setChatModel] = useState('')
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   // Aggregated today endpoint — brief + alerts + day summary in one call
@@ -3422,6 +3441,28 @@ function AiScreen() {
     refetchInterval: 30_000,
     refetchOnWindowFocus: true,
   })
+
+  const aiModels = useQuery<AiModelsResponse>({
+    queryKey: ['ai-models'],
+    queryFn: () => api<AiModelsResponse>('/api/v1/ai/models'),
+  })
+
+  const saveDefaultModel = useMutation({
+    mutationFn: (selection: AiModelSelection) => api<AiModelsResponse>('/api/v1/ai/settings/model', {
+      method: 'PUT',
+      body: JSON.stringify(selection),
+    }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['ai-models'], data)
+      void queryClient.invalidateQueries({ queryKey: ['ai-status'] })
+    },
+  })
+
+  const parseSelection = (key: string): AiModelSelection | null => {
+    if (!key) return null
+    const [provider, model] = key.split('|')
+    return { provider, model }
+  }
 
   // 7-day demand forecast — DUENO-only; surfaced above the chat panel.
   const forecast = useQuery<ForecastResponse>({
@@ -3492,15 +3533,16 @@ function AiScreen() {
 
   const ask = useMutation({
     mutationFn: async ({ message, mode }: { message: string; mode: 'quick' | 'deep' }) => {
+      const override = parseSelection(chatModel) ?? {}
       if (mode === 'quick') {
         return { mode, data: await api<AnalystChatResponse>('/api/v1/ai/chat', {
           method: 'POST',
-          body: JSON.stringify({ message, from: date, to: date }),
+          body: JSON.stringify({ message, from: date, to: date, ...override }),
         }) } as const
       }
       return { mode, data: await api<InvestigationResponse>('/api/v1/ai/investigations', {
         method: 'POST',
-        body: JSON.stringify({ question: message, from: date, to: date }),
+        body: JSON.stringify({ question: message, from: date, to: date, ...override }),
       }) } as const
     },
     onSuccess: async (result) => {
@@ -3579,6 +3621,31 @@ function AiScreen() {
               {critical > 0 ? `${critical} crítica${critical === 1 ? '' : 's'}` : `${warnings} alerta${warnings === 1 ? '' : 's'}`}
             </div>
           )}
+          {aiModels.data && (
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-400">
+                Modelo predeterminado
+              </span>
+              <select
+                aria-label="Modelo predeterminado"
+                value={selectionKey(aiModels.data.current)}
+                onChange={(e) => {
+                  const next = parseSelection(e.target.value)
+                  if (next) saveDefaultModel.mutate(next)
+                }}
+                disabled={saveDefaultModel.isPending}
+                className="tl-input"
+              >
+                {aiModels.data.current.provider === 'local' && (
+                  <option value={selectionKey(aiModels.data.current)} disabled>Sin IA configurada</option>
+                )}
+                <AiModelOptions providers={aiModels.data.providers} />
+              </select>
+              {saveDefaultModel.error && (
+                <span className="mt-1 block text-[11px] text-rose-600">{saveDefaultModel.error.message}</span>
+              )}
+            </label>
+          )}
           <label className="block">
             <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-400">Fecha</span>
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="tl-input" />
@@ -3624,6 +3691,18 @@ function AiScreen() {
                 </p>
               </div>
             </div>
+            {aiModels.data && (
+              <select
+                aria-label="Modelo para esta conversación"
+                title="Modelo para esta conversación"
+                value={chatModel}
+                onChange={(e) => setChatModel(e.target.value)}
+                className="rounded-full border border-border-soft bg-white px-3 py-1.5 text-[11.5px] font-semibold text-ink-700"
+              >
+                <option value="">Predeterminado · {aiModelName(aiModels.data.current.model)}</option>
+                <AiModelOptions providers={aiModels.data.providers} />
+              </select>
+            )}
             <div className="flex items-center gap-1 rounded-full bg-white border border-border-soft p-1">
               <button
                 type="button"
@@ -4122,6 +4201,44 @@ function AiToolCallTrace({ toolCalls }: { toolCalls: ToolCallSummary[] }) {
   )
 }
 
+const AI_MODEL_NAMES: Record<string, string> = {
+  'gpt-5.4': 'GPT-5.4',
+  'gpt-5.4-mini': 'GPT-5.4 mini (económico)',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'claude-haiku-5-5': 'Claude Haiku 5.5 (rápido, económico)',
+  'claude-fable-5-2': 'Claude Fable 5.2 (el más potente, caro)',
+}
+
+function aiModelName(model: string) {
+  return AI_MODEL_NAMES[model] ?? model
+}
+
+// generatedBy is "provider:model" for a real model, "deterministic-local" for the fallback.
+function aiGeneratedByLabel(generatedBy: string | null | undefined) {
+  if (!generatedBy) return null
+  if (!generatedBy.includes(':')) return 'Respaldo local (sin IA)'
+  return aiModelName(generatedBy.slice(generatedBy.indexOf(':') + 1))
+}
+
+const selectionKey = (s: AiModelSelection) => `${s.provider}|${s.model}`
+
+function AiModelOptions({ providers }: { providers: AiProviderOption[] }) {
+  return (
+    <>
+      {providers.map((p) => (
+        <optgroup key={p.id} label={p.configured ? p.label : `${p.label} · sin llave API`}>
+          {p.models.map((m) => (
+            <option key={m} value={selectionKey({ provider: p.id, model: m })} disabled={!p.configured}>
+              {aiModelName(m)}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  )
+}
+
 function AiChatMessage({ msg, onAskAgain }: { msg: ChatMessage; onAskAgain: (q: string) => void }) {
   const time = new Date(msg.ts).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -4213,7 +4330,10 @@ function AiChatMessage({ msg, onAskAgain }: { msg: ChatMessage; onAskAgain: (q: 
             ) : null}
           </>
         )}
-        <p className="text-[10px] text-ink-400">{time}</p>
+        <p className="text-[10px] text-ink-400">
+          {aiGeneratedByLabel(msg.data.insight?.generatedBy) && <>{aiGeneratedByLabel(msg.data.insight?.generatedBy)} · </>}
+          {time}
+        </p>
       </div>
     </div>
   )
@@ -6613,7 +6733,7 @@ function TicketWorkspace({
                       )}
                       {filtered.map((emp, i) => {
                         const on = selectedIds.includes(emp.id)
-                        const initials = emp.fullName.split(' ').map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
+                        const initials = emp.fullName.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
                         return (
                           <button
                             key={emp.id}
@@ -9429,6 +9549,10 @@ function ReportsScreen() {
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [exportToast, setExportToast] = useState(false)
 
+  // Monthly, variance, washer performance and the Excel export are owner-only on the server.
+  const { hasRole } = useAuth()
+  const isOwner = hasRole('DUENO')
+
   const daily = useQuery({
     queryKey: ['reports-daily-range', from, to],
     queryFn: () => api<DailySummaryRange>(`/api/v1/reports/daily-summary?from=${from}&to=${to}`),
@@ -9439,18 +9563,22 @@ function ReportsScreen() {
       const [year, month] = from.split('-').map(Number)
       return api<MonthlySummary>(`/api/v1/reports/monthly?year=${year}&month=${month}`)
     },
+    enabled: isOwner,
   })
   const cashVariance = useQuery({
     queryKey: ['reports-cash-variance', from, to],
     queryFn: () => api<CashVarianceReport>(`/api/v1/reports/cash-variance?from=${from}&to=${to}`),
+    enabled: isOwner,
   })
   const performance = useQuery({
     queryKey: ['reports-employee-performance', from, to],
     queryFn: () => api<EmployeePerformanceReport>(`/api/v1/reports/employee-performance?from=${from}&to=${to}`),
+    enabled: isOwner,
   })
   const preview = useQuery({
     queryKey: ['reports-export-preview', exportType, from, to],
     queryFn: () => api<ExportPreview>(`/api/v1/reports/export/preview?type=${exportType}&from=${from}&to=${to}`),
+    enabled: isOwner,
   })
 
   const historical = useQuery({
@@ -9592,6 +9720,7 @@ function ReportsScreen() {
           </div>
         )}
 
+        {isOwner && (
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           <select
             className="tl-select"
@@ -9607,6 +9736,7 @@ function ReportsScreen() {
             Descargar Excel
           </Button>
         </div>
+        )}
       </div>
       {downloadError && <ErrorMessage message={downloadError} />}
 
@@ -9702,6 +9832,7 @@ function ReportsScreen() {
             </div>
           </Panel>
 
+          {isOwner && (<>
           <Panel title="Rendimiento de lavadores">
             <div className="overflow-hidden rounded-xl border border-border-soft">
               <table className="tl-tbl zebra">
@@ -9795,6 +9926,7 @@ function ReportsScreen() {
               </table>
             </div>
           </Panel>
+          </>)}
         </div>
 
         {/* Sticky dark "Resumen del periodo" sidecar — kit v3 */}
@@ -12916,7 +13048,7 @@ function staffHashTone(seed: string): string {
 }
 
 function staffNameInitials(name: string): string {
-  return name.split(/\s+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
+  return name.split(/[^\p{L}]+/u).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
 }
 
 function StaffReportScreen() {
@@ -13717,15 +13849,12 @@ function AttendanceScreen() {
 
   const { hasRole } = useAuth()
 
-  // Mark every active lavador Presente in one tap. Skips anyone already marked
-  // with a non-Presente status (descanso/enfermo/etc) to avoid clobbering it.
+  // Mark everyone not yet recorded as Presente in one tap. Anyone already marked
+  // (falta, descanso, enfermo...) is left alone: overwriting a falta would erase its pay penalty.
   const markAllPresent = () => {
-    const recordByEmployee = new Map<number, AttendanceRecord>()
-    for (const r of records.data ?? []) recordByEmployee.set(r.employeeId, r)
+    const recorded = new Set((records.data ?? []).map((r) => r.employeeId))
     for (const emp of activeEmployees) {
-      const cur = recordByEmployee.get(emp.id)
-      if (cur && (cur.status === 'PRESENT' || (!cur.absence && !cur.status))) continue
-      clockIn.mutate({ employeeId: emp.id, recordId: cur?.id })
+      if (!recorded.has(emp.id)) clockIn.mutate({ employeeId: emp.id })
     }
   }
 
@@ -13792,7 +13921,7 @@ function AttendanceScreen() {
         title="Asistencia"
         subtitle={
           <>
-            Marca quién vino hoy · Presente o Falta. Si quieres, ponle motivo a la falta.{' '}
+            Marca quién vino {date === today ? 'hoy' : 'ese día'} · Presente o Falta. Si quieres, ponle motivo a la falta.{' '}
             {hasRole('GERENTE') && (
               <NavLink to="/reporte-personal" className="font-semibold text-violet-600 no-underline hover:text-violet-700">
                 Reporte de personal →
@@ -13806,6 +13935,8 @@ function AttendanceScreen() {
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
+              disabled={!hasRole('GERENTE')}
+              title={hasRole('GERENTE') ? undefined : 'Solo un gerente puede corregir otros días'}
               className="tl-input"
               style={{ width: 160 }}
             />
@@ -13883,7 +14014,7 @@ function AttendanceScreen() {
             Lavador
           </span>
           <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--ink-500)' }}>
-            Estado de hoy
+            {date === today ? 'Estado de hoy' : 'Estado del día'}
           </span>
         </div>
 

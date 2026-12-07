@@ -5,12 +5,14 @@ import com.lavadero.api.cash.repository.ShiftCloseSummaryRepository;
 import com.lavadero.api.inventory.domain.MovementType;
 import com.lavadero.api.inventory.repository.ProductMovementRepository;
 import com.lavadero.api.money.repository.EmployeeAdvanceRepository;
+import com.lavadero.api.operations.domain.BusinessDay;
 import com.lavadero.api.operations.domain.PaymentMethod;
 import com.lavadero.api.money.repository.ExpenseRepository;
 import com.lavadero.api.money.repository.WithdrawalRepository;
 import com.lavadero.api.operations.domain.Ticket;
 import com.lavadero.api.operations.domain.TicketAssignment;
 import com.lavadero.api.operations.domain.TicketStatus;
+import com.lavadero.api.operations.repository.BusinessDayRepository;
 import com.lavadero.api.operations.repository.PrepaidPackageRepository;
 import com.lavadero.api.operations.repository.TicketAssignmentRepository;
 import com.lavadero.api.operations.repository.TicketRepository;
@@ -39,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -48,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DailySummaryService {
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100.00");
+    private static final String LIVE_SOURCE = "LIVE";
 
     private final TicketRepository tickets;
     private final ExpenseRepository expenses;
@@ -59,12 +63,13 @@ public class DailySummaryService {
     private final PayrollPeriodRepository payrollPeriods;
     private final HistoricalDailySnapshotRepository historicalSnapshots;
     private final PrepaidPackageRepository prepaidPackages;
+    private final BusinessDayRepository businessDays;
 
     public DailySummaryService(TicketRepository tickets, ExpenseRepository expenses, WithdrawalRepository withdrawals,
             EmployeeAdvanceRepository advances, ShiftCloseSummaryRepository closeSummaries,
             TicketAssignmentRepository assignments, ProductMovementRepository inventoryMovements,
             PayrollPeriodRepository payrollPeriods, HistoricalDailySnapshotRepository historicalSnapshots,
-            PrepaidPackageRepository prepaidPackages) {
+            PrepaidPackageRepository prepaidPackages, BusinessDayRepository businessDays) {
         this.tickets = tickets;
         this.expenses = expenses;
         this.withdrawals = withdrawals;
@@ -75,6 +80,7 @@ public class DailySummaryService {
         this.payrollPeriods = payrollPeriods;
         this.historicalSnapshots = historicalSnapshots;
         this.prepaidPackages = prepaidPackages;
+        this.businessDays = businessDays;
     }
 
     @Transactional(readOnly = true)
@@ -245,20 +251,29 @@ public class DailySummaryService {
     @Transactional(readOnly = true)
     public HistoricalRangeResponse getHistorical(LocalDate from, LocalDate to) {
         validateRange(from, to);
-        List<HistoricalDailySnapshot> snapshots =
-                historicalSnapshots.findBySnapshotDateBetweenOrderBySnapshotDateAsc(from, to);
-        long totalCars = snapshots.stream()
-                .filter(s -> s.getTotalCars() != null)
-                .mapToLong(HistoricalDailySnapshot::getTotalCars)
+        // Snapshots hold the pre-launch spreadsheet; every day the app has run since comes from
+        // the live ledgers, so dashboards and AI baselines keep moving after go-live.
+        Map<LocalDate, HistoricalSnapshotRow> rows = new TreeMap<>();
+        for (HistoricalDailySnapshot s : historicalSnapshots.findBySnapshotDateBetweenOrderBySnapshotDateAsc(from, to)) {
+            rows.put(s.getSnapshotDate(), new HistoricalSnapshotRow(s.getSnapshotDate(), s.getTotalCars(),
+                    s.getRevenueMxn(), s.getExpensesMxn(), s.getResultadoMxn(), s.getSource()));
+        }
+        for (BusinessDay day : businessDays.findByBusinessDateBetweenOrderByBusinessDateAsc(from, to)) {
+            rows.computeIfAbsent(day.getBusinessDate(), date -> {
+                DailySummaryResponse live = get(date);
+                return new HistoricalSnapshotRow(date, Math.toIntExact(live.carsWashed()), live.ticketRevenue(),
+                        live.expensesTotal(), live.result(), LIVE_SOURCE);
+            });
+        }
+        List<HistoricalSnapshotRow> days = List.copyOf(rows.values());
+        long totalCars = days.stream()
+                .filter(d -> d.totalCars() != null)
+                .mapToLong(HistoricalSnapshotRow::totalCars)
                 .sum();
-        BigDecimal totalRevenue = sum(snapshots.stream().map(HistoricalDailySnapshot::getRevenueMxn).toList());
-        BigDecimal totalExpenses = sum(snapshots.stream().map(HistoricalDailySnapshot::getExpensesMxn).toList());
-        BigDecimal totalResultado = sum(snapshots.stream().map(HistoricalDailySnapshot::getResultadoMxn).toList());
-        List<HistoricalSnapshotRow> days = snapshots.stream()
-                .map(s -> new HistoricalSnapshotRow(s.getSnapshotDate(), s.getTotalCars(),
-                        s.getRevenueMxn(), s.getExpensesMxn(), s.getResultadoMxn(), s.getSource()))
-                .toList();
-        return new HistoricalRangeResponse(from, to, snapshots.size(), totalCars,
+        BigDecimal totalRevenue = sum(days.stream().map(HistoricalSnapshotRow::revenueMxn).toList());
+        BigDecimal totalExpenses = sum(days.stream().map(HistoricalSnapshotRow::expensesMxn).toList());
+        BigDecimal totalResultado = sum(days.stream().map(HistoricalSnapshotRow::resultadoMxn).toList());
+        return new HistoricalRangeResponse(from, to, days.size(), totalCars,
                 totalRevenue, totalExpenses, totalResultado, days);
     }
 

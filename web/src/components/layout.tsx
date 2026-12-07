@@ -61,7 +61,7 @@ function roleDisplay(role: NavRole) {
 }
 
 function initialsOf(name: string) {
-  return name.split(/\s+/).filter(Boolean).map(p => p[0]).join('').slice(0, 2).toUpperCase()
+  return name.split(/[^\p{L}]+/u).filter(Boolean).map(p => p[0]).join('').slice(0, 2).toUpperCase()
 }
 
 // Live HH:MM ticker for the brand subtitle. Updates every 30s so the minute

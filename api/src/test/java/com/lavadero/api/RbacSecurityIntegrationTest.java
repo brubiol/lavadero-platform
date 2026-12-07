@@ -2,6 +2,7 @@ package com.lavadero.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,14 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -371,6 +376,137 @@ class RbacSecurityIntegrationTest extends AbstractIntegrationTest {
                                       "effectiveFrom": "2026-01-01"
                                     }
                                     """))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_allow_operador_to_read_catalog_needed_for_tickets() throws Exception {
+            for (String path : List.of("/api/v1/service-types", "/api/v1/vehicle-sizes",
+                    "/api/v1/service-prices", "/api/v1/discounts", "/api/v1/employees")) {
+                mvc.perform(get(path).header("Authorization", operadorToken))
+                        .andExpect(status().isOk());
+            }
+        }
+
+        @Test
+        void should_hide_employee_pay_and_hr_fields_when_operador_lists_employees() throws Exception {
+            mvc.perform(post("/api/v1/employees")
+                            .header("Authorization", duenoToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "RBAC Redacted Emp", "phone": "899-000-0009",
+                                     "baseWeeklySalary": 1500, "commissionRate": 30}
+                                    """))
+                    .andExpect(status().isCreated());
+
+            mvc.perform(get("/api/v1/employees").header("Authorization", operadorToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].fullName").value(contains("RBAC Redacted Emp")))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].baseWeeklySalary").value(contains(nullValue())))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].commissionRate").value(contains(nullValue())))
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].phone").value(contains(nullValue())));
+
+            mvc.perform(get("/api/v1/employees").header("Authorization", gerenteToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.fullName == 'RBAC Redacted Emp')].commissionRate").value(contains(notNullValue())));
+        }
+
+        @Test
+        void should_return_403_when_operador_updates_employee() throws Exception {
+            mvc.perform(patch("/api/v1/employees/1")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "Hijacked"}
+                                    """))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Opening the day: the cashier works on today only; managers can fix other dates
+    // -------------------------------------------------------------------------
+
+    @Nested
+    class OpeningTheDay {
+
+        @Test
+        void should_return_403_when_operador_opens_a_past_business_day() throws Exception {
+            mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "2019-04-01"}
+                                    """))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_return_403_when_operador_opens_a_future_business_day() throws Exception {
+            mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "%s"}
+                                    """.formatted(LocalDate.now().plusDays(30))))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        void should_return_403_when_operador_opens_a_shift_on_a_past_day() throws Exception {
+            MvcResult day = mvc.perform(post("/api/v1/business-days/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDate": "2019-04-02"}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            long dayId = objectMapper.readTree(day.getResponse().getContentAsString()).get("id").asLong();
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "MATUTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isForbidden());
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "MATUTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isCreated());
+
+            mvc.perform(post("/api/v1/shifts/open")
+                            .header("Authorization", gerenteToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"businessDayId": %d, "shiftType": "VESPERTINO"}
+                                    """.formatted(dayId)))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        void should_return_403_when_operador_records_attendance_for_another_day() throws Exception {
+            MvcResult emp = mvc.perform(post("/api/v1/employees")
+                            .header("Authorization", duenoToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"fullName": "RBAC Attendance Emp"}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+            long empId = objectMapper.readTree(emp.getResponse().getContentAsString()).get("id").asLong();
+
+            mvc.perform(post("/api/v1/attendance")
+                            .header("Authorization", operadorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"employeeId": %d, "workDate": "2019-04-03", "status": "PRESENT"}
+                                    """.formatted(empId)))
                     .andExpect(status().isForbidden());
         }
     }

@@ -3,10 +3,13 @@ package com.lavadero.api.operations.service;
 import com.lavadero.api.operations.domain.BusinessDay;
 import com.lavadero.api.operations.domain.BusinessDayStatus;
 import com.lavadero.api.operations.domain.Shift;
+import com.lavadero.api.operations.domain.ShiftStatus;
 import com.lavadero.api.operations.repository.ShiftRepository;
 import com.lavadero.api.operations.web.ShiftDtos.OpenShiftRequest;
+import com.lavadero.api.security.CallerRoles;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,8 +26,15 @@ public class ShiftService {
     @Transactional
     public Shift open(OpenShiftRequest request) {
         BusinessDay businessDay = businessDays.get(request.businessDayId());
+        if (CallerRoles.isBelowGerente() && !businessDay.getBusinessDate().equals(CallerRoles.businessToday())) {
+            throw new AccessDeniedException("Cashiers can only open shifts for today's business day");
+        }
         if (businessDay.getStatus() != BusinessDayStatus.OPEN) {
             throw new IllegalArgumentException("Business day must be OPEN to open a shift");
+        }
+        // One drawer, one shift at a time: with two open, a ticket's cash could land in either corte.
+        if (shifts.existsByBusinessDayIdAndStatus(request.businessDayId(), ShiftStatus.OPEN)) {
+            throw new IllegalArgumentException("Close the open shift (corte) before opening another");
         }
         if (shifts.existsByBusinessDayIdAndShiftType(request.businessDayId(), request.shiftType())) {
             throw new IllegalArgumentException("Shift already exists for business day and type");

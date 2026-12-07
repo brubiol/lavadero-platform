@@ -10,6 +10,9 @@ public interface PayrollPeriodRepository extends JpaRepository<PayrollPeriod, Lo
 
     List<PayrollPeriod> findByStatusOrderByStartDateDesc(PayrollPeriodStatus status);
 
+    boolean existsByStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+            PayrollPeriodStatus status, java.time.LocalDate start, java.time.LocalDate end);
+
     List<PayrollPeriod> findByStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDateAsc(
             java.time.LocalDate to, java.time.LocalDate from);
 }
