@@ -49,7 +49,8 @@ public class CustomerService {
         if (q == null || q.isBlank()) {
             return customers.findByActiveTrueOrderByNameAsc();
         }
-        return customers.searchActive(q.trim());
+        // Phones get typed as "899 555 0101" or "899-555-0101"; also compare digits only.
+        return customers.searchActive(q.trim(), q.replaceAll("\\D", ""));
     }
 
     /**

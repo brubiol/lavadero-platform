@@ -97,6 +97,19 @@ class Phase12CrmIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("should find customer when phone is typed with spaces or dashes")
+    void should_return_customer_when_phone_searched_with_different_separators() throws Exception {
+        createCustomer("Lucia Garza Spaces", "8995550199", null);
+
+        mvc.perform(get("/api/v1/customers").param("q", "899 555 0199"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Lucia Garza Spaces"));
+        mvc.perform(get("/api/v1/customers").param("q", "899-555-0199"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Lucia Garza Spaces"));
+    }
+
+    @Test
     @DisplayName("should return empty list when no customer matches search")
     void should_return_empty_list_when_no_customer_matches() throws Exception {
         mvc.perform(get("/api/v1/customers?q=ClienteQueNoExiste99999"))
