@@ -2,6 +2,7 @@ package com.lavadero.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lavadero.api.audit.repository.AuditEventRepository;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,6 +24,9 @@ class Phase12PrepaidPackageIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     ObjectMapper objectMapper;
+
+    @Autowired
+    AuditEventRepository auditEvents;
 
     @Test
     void should_create_package_and_return_all_fields() throws Exception {
@@ -160,6 +165,39 @@ class Phase12PrepaidPackageIntegrationTest extends AbstractIntegrationTest {
                                 }
                                 """.formatted(shiftId)))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void should_return_400_when_shift_belongs_to_another_business_day() throws Exception {
+        long dayOne = openBusinessDay(LocalDate.of(2026, 10, 20));
+        long dayTwo = openBusinessDay(LocalDate.of(2026, 10, 21));
+        long shiftOfDayTwo = openShift(dayTwo);
+
+        mvc.perform(post("/api/v1/prepaid-packages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(packageJson(dayOne, shiftOfDayTwo, 10, "500.00", "MXN", "CASH", null)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Shift does not belong to business day"));
+    }
+
+    @Test
+    void should_record_audit_event_when_package_is_sold() throws Exception {
+        long businessDayId = openBusinessDay(LocalDate.of(2026, 10, 22));
+        long shiftId = openShift(businessDayId);
+
+        MvcResult result = mvc.perform(post("/api/v1/prepaid-packages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(packageJson(businessDayId, shiftId, 5, "450.00", "MXN", "CASH", "Paquete Ana")))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long packageId = idFrom(result);
+
+        assertThat(auditEvents.findAll())
+                .anySatisfy(e -> {
+                    assertThat(e.getAction()).isEqualTo("PREPAID_PACKAGE_SOLD");
+                    assertThat(e.getEntityId()).isEqualTo(packageId);
+                    assertThat(e.getDetails()).contains("5 lavados").contains("450.00");
+                });
     }
 
     private String packageJson(long businessDayId, long shiftId, int washes, String amount,
