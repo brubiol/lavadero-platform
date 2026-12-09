@@ -1898,7 +1898,7 @@ function ClientesScreen() {
                       </span>
                     </div>
                   </div>
-                  <div className="cli-row__prog">
+                  <div className="cli-row__prog" title={`${LOYALTY_RULES} ⭐ = tarjetas completadas.`}>
                     <span className="cli-dots">
                       {Array.from({ length: 10 }, (_, i) => {
                         const n = i + 1
@@ -2193,6 +2193,7 @@ function ClientesScreen() {
 }
 
 // ── Lealtad (loyalty / punch-card overview) ────────────────────────
+const LOYALTY_RULES = 'Cada lavado suma 1 (también los de paquete). Al juntar 5: medio precio, 1 vez por tarjeta. El lavado 10 es gratis y empieza tarjeta nueva.'
 // ── Lealtad: 10-slot punch card matching the kit's lz-punch design.
 function LzPunchCard({ punches }: { punches: number }) {
   const tier = punches >= 10 ? 'free' : punches >= 5 ? 'half' : 'none'
@@ -2226,6 +2227,7 @@ function LzPunchCard({ punches }: { punches: number }) {
           )
         })}
       </div>
+      <p className="mt-2 text-[11.5px] text-ink-500" data-testid="loyalty-rules">{LOYALTY_RULES}</p>
     </div>
   )
 }
@@ -2511,7 +2513,7 @@ function LealtadScreen() {
                       <span className="sb"><span className="font-mono">{cliGroupPhone(c.phone)}</span></span>
                     </div>
                   </div>
-                  <div className="cli-row__prog">
+                  <div className="cli-row__prog" title={`${LOYALTY_RULES} ⭐ = tarjetas completadas.`}>
                     <span className="cli-row__count">{c.loyaltyProgress}/10</span>
                   </div>
                   <div className="cli-row__state r">
@@ -6288,6 +6290,7 @@ function TicketWorkspace({
                           })()}
                         </div>
                       )}
+                      <p className="mt-2 text-[11px] text-ink-500" data-testid="ticket-loyalty-rules">{LOYALTY_RULES}</p>
                       {halfUsed && !canFree && (
                         <p className="mt-2 text-[11px] text-ink-500" data-testid="ticket-loyalty-half-used">
                           Medio precio ya usado en esta tarjeta. Sigue juntando para el lavado gratis.
