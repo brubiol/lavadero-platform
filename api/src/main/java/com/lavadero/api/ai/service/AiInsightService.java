@@ -559,9 +559,16 @@ public class AiInsightService {
 
     private List<AlertCandidate> alertCandidates(LocalDate from, LocalDate to) {
         DailySummaryRangeResponse current = reports.getRange(from, to);
-        LocalDate previousFrom = from.minusDays(Math.max(7, ChronoUnit.DAYS.between(from, to) + 1L));
+        long days = ChronoUnit.DAYS.between(from, to) + 1L;
+        long previousDays = Math.max(7, days);
+        LocalDate previousFrom = from.minusDays(previousDays);
         LocalDate previousTo = from.minusDays(1);
         DailySummaryRangeResponse previous = reports.getRange(previousFrom, previousTo);
+        // The baseline window is at least a week, so scale its totals to this range's
+        // length; comparing one day against a week's total flagged every single day.
+        BigDecimal expectedExpenses = scaleToRange(previous.expensesTotal(), previousDays, days);
+        BigDecimal expectedRevenue = scaleToRange(previous.ticketRevenue(), previousDays, days);
+        BigDecimal expectedCars = scaleToRange(BigDecimal.valueOf(previous.carsWashed()), previousDays, days);
         CashVarianceResponse cash = reports.cashVariance(from, to);
         InventorySnapshotResponse stock = inventory.snapshot(Instant.now());
         List<AlertCandidate> candidates = new ArrayList<>();
@@ -571,26 +578,26 @@ public class AiInsightService {
                     "La diferencia acumulada de caja fue %s entre %s y %s.".formatted(
                             money(cash.variance()), from, to), Map.of("variance", cash.variance())));
         }
-        BigDecimal previousExpenses = previous.expensesTotal().compareTo(ZERO) == 0 ? ZERO : previous.expensesTotal();
-        if (previousExpenses.compareTo(ZERO) > 0
-                && current.expensesTotal().compareTo(previousExpenses.multiply(SPIKE_MULTIPLIER)) > 0) {
+        if (expectedExpenses.compareTo(ZERO) > 0
+                && current.expensesTotal().compareTo(expectedExpenses.multiply(SPIKE_MULTIPLIER)) > 0) {
             candidates.add(new AlertCandidate(AiInsightSeverity.WARNING, "Gastos arriba de lo normal",
-                    "Las salidas subieron a %s contra %s del periodo anterior.".formatted(
-                            money(current.expensesTotal()), money(previousExpenses)),
-                    Map.of("currentExpenses", current.expensesTotal(), "previousExpenses", previousExpenses)));
+                    "Las salidas subieron a %s contra un promedio de %s en los %d dias anteriores.".formatted(
+                            money(current.expensesTotal()), money(expectedExpenses), previousDays),
+                    Map.of("currentExpenses", current.expensesTotal(), "expectedExpenses", expectedExpenses)));
         }
-        if (previous.ticketRevenue().compareTo(ZERO) > 0
-                && current.ticketRevenue().compareTo(previous.ticketRevenue().multiply(DROP_MULTIPLIER)) < 0) {
+        if (expectedRevenue.compareTo(ZERO) > 0
+                && current.ticketRevenue().compareTo(expectedRevenue.multiply(DROP_MULTIPLIER)) < 0) {
             candidates.add(new AlertCandidate(AiInsightSeverity.CRITICAL, "Ingresos por debajo del promedio",
-                    "Los ingresos bajaron a %s contra %s del periodo anterior.".formatted(
-                            money(current.ticketRevenue()), money(previous.ticketRevenue())),
-                    Map.of("currentRevenue", current.ticketRevenue(), "previousRevenue", previous.ticketRevenue())));
+                    "Los ingresos bajaron a %s contra un promedio de %s en los %d dias anteriores.".formatted(
+                            money(current.ticketRevenue()), money(expectedRevenue), previousDays),
+                    Map.of("currentRevenue", current.ticketRevenue(), "expectedRevenue", expectedRevenue)));
         }
-        if (previous.carsWashed() > 0 && current.carsWashed() < Math.round(previous.carsWashed() * 0.75)) {
+        if (expectedCars.compareTo(ZERO) > 0
+                && BigDecimal.valueOf(current.carsWashed()).compareTo(expectedCars.multiply(DROP_MULTIPLIER)) < 0) {
             candidates.add(new AlertCandidate(AiInsightSeverity.WARNING, "Menos carros lavados",
-                    "Se lavaron %d carros contra %d del periodo anterior.".formatted(
-                            current.carsWashed(), previous.carsWashed()),
-                    Map.of("currentCars", current.carsWashed(), "previousCars", previous.carsWashed())));
+                    "Se lavaron %d carros contra un promedio de %s en los %d dias anteriores.".formatted(
+                            current.carsWashed(), expectedCars.setScale(0, RoundingMode.HALF_UP), previousDays),
+                    Map.of("currentCars", current.carsWashed(), "expectedCars", expectedCars)));
         }
         if (current.courtesyCount() >= 5 || current.voidedCount() >= 3) {
             candidates.add(new AlertCandidate(AiInsightSeverity.WARNING, "Cortesias o cancelaciones elevadas",
@@ -666,6 +673,11 @@ public class AiInsightService {
         }
 
         return candidates;
+    }
+
+    static BigDecimal scaleToRange(BigDecimal baselineTotal, long baselineDays, long days) {
+        return baselineTotal.multiply(BigDecimal.valueOf(days))
+                .divide(BigDecimal.valueOf(baselineDays), 2, RoundingMode.HALF_UP);
     }
 
     private List<ProductSnapshotResponse> lowStock(InventorySnapshotResponse stock) {
