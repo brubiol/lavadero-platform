@@ -1,5 +1,6 @@
 package com.lavadero.api.operations.web;
 
+import com.lavadero.api.operations.domain.LoyaltyReward;
 import com.lavadero.api.operations.domain.PaymentMethod;
 import com.lavadero.api.operations.domain.Ticket;
 import com.lavadero.api.operations.domain.TicketAssignment;
@@ -39,7 +40,8 @@ public final class TicketDtos {
             @Size(max = 500) String notes,
             Long customerId,
             List<@NotNull Long> extraServiceTypeIds,
-            Long redeemCustomerPackageId) {
+            Long redeemCustomerPackageId,
+            LoyaltyReward loyaltyReward) {
     }
 
     public record UpdateTicketRequest(

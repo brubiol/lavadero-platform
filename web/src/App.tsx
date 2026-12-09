@@ -1661,6 +1661,7 @@ type Customer = {
   active: boolean
   loyaltyProgress: number
   loyaltyRewardsEarned: number
+  loyaltyHalfAvailable?: boolean
   vehicleSizeId?: number | null
   vehicleSizeName?: string | null
   vehicleDescription?: string | null
@@ -5814,6 +5815,11 @@ function TicketWorkspace({
         // Redeem one wash from the customer's prepaid package. Server validates
         // ownership/size and computes the (possibly bigger-car) charge.
         redeemCustomerPackageId: redeemPackage ? redeemPackage.id : undefined,
+        // Punch-card rewards are validated and priced by the server (half once per card).
+        loyaltyReward: mode === 'edit' || prepago || redeemPackage ? undefined
+          : values.courtesy && values.courtesyReason === 'Lealtad: lavado 10/10' ? 'FREE'
+          : !values.courtesy && Number(values.discountPercent) === 50 && values.discountReason?.startsWith('Lealtad: mitad') ? 'HALF'
+          : undefined,
       }
       if (mode === 'edit' && ticket) {
         return api<Ticket>(`/api/v1/tickets/${ticket.id}`, {
@@ -5828,6 +5834,7 @@ function TicketWorkspace({
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['tickets'] })
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
       setToast(mode === 'edit' ? 'Ticket actualizado' : 'Ticket guardado')
       setLavadorQuery('')
       setTimeout(onSaved, 500)
@@ -6197,7 +6204,8 @@ function TicketWorkspace({
                 )}
                 {selectedCustomer && (() => {
                   const punches = selectedCustomer.loyaltyProgress
-                  const canHalf = punches >= 5
+                  const canHalf = selectedCustomer.loyaltyHalfAvailable === true
+                  const halfUsed = punches >= 5 && !canHalf
                   const canFree = punches >= 9
                   return (
                     <div>
@@ -6279,6 +6287,11 @@ function TicketWorkspace({
                             )
                           })()}
                         </div>
+                      )}
+                      {halfUsed && !canFree && (
+                        <p className="mt-2 text-[11px] text-ink-500" data-testid="ticket-loyalty-half-used">
+                          Medio precio ya usado en esta tarjeta. Sigue juntando para el lavado gratis.
+                        </p>
                       )}
                       {(canHalf || canFree) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-emerald-100 pt-2.5">

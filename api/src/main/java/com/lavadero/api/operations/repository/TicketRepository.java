@@ -1,5 +1,6 @@
 package com.lavadero.api.operations.repository;
 
+import com.lavadero.api.operations.domain.LoyaltyReward;
 import com.lavadero.api.operations.domain.PaymentMethod;
 import com.lavadero.api.operations.domain.Ticket;
 import com.lavadero.api.operations.domain.TicketCurrency;
@@ -76,6 +77,16 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
               AND (t.courtesy = false OR t.courtesyReason LIKE 'Lealtad:%')
             """)
     long countByCustomerForLoyalty(@Param("customerId") Long customerId, @Param("status") TicketStatus status);
+
+    @Query("""
+            SELECT t.loyaltyReward FROM Ticket t
+            WHERE t.customer.id = :customerId
+              AND t.status = :status
+              AND (t.courtesy = false OR t.courtesyReason LIKE 'Lealtad:%')
+            ORDER BY t.occurredAt DESC, t.id DESC
+            """)
+    List<LoyaltyReward> findRecentLoyaltyRewards(@Param("customerId") Long customerId,
+            @Param("status") TicketStatus status, Pageable pageable);
 
     @Query("""
             SELECT COALESCE(SUM(t.priceAmount), 0) FROM Ticket t

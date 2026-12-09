@@ -395,6 +395,65 @@ class Phase12CrmIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("should allow the half-price loyalty reward only once per punch card")
+    void should_reject_second_half_price_reward_when_already_used_on_current_card() throws Exception {
+        Long customerId = createCustomer("Rocio Medio Precio", "899-321-4455", null);
+        TicketFixture fix = ticketFixture("C12L", LocalDate.of(2027, 5, 1), "MXN", "150.00");
+        for (int i = 0; i < 4; i++) {
+            attachCustomer(createTicket(fix), customerId);
+        }
+
+        mvc.perform(post("/api/v1/tickets").contentType(MediaType.APPLICATION_JSON)
+                        .content(halfRewardBody(fix, customerId)))
+                .andExpect(status().isBadRequest());
+
+        attachCustomer(createTicket(fix), customerId);
+        mvc.perform(get("/api/v1/customers/{id}/profile", customerId))
+                .andExpect(jsonPath("$.loyaltyProgress").value(5))
+                .andExpect(jsonPath("$.loyaltyHalfAvailable").value(true));
+
+        mvc.perform(post("/api/v1/tickets").contentType(MediaType.APPLICATION_JSON)
+                        .content(halfRewardBody(fix, customerId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.discountPercent").value(50))
+                .andExpect(jsonPath("$.priceAmount").value(75.00));
+
+        mvc.perform(get("/api/v1/customers/{id}/profile", customerId))
+                .andExpect(jsonPath("$.loyaltyProgress").value(6))
+                .andExpect(jsonPath("$.loyaltyHalfAvailable").value(false));
+        mvc.perform(post("/api/v1/tickets").contentType(MediaType.APPLICATION_JSON)
+                        .content(halfRewardBody(fix, customerId)))
+                .andExpect(status().isBadRequest());
+
+        // A new card (visit 15) unlocks the half price again.
+        for (int i = 0; i < 9; i++) {
+            attachCustomer(createTicket(fix), customerId);
+        }
+        mvc.perform(get("/api/v1/customers/{id}/profile", customerId))
+                .andExpect(jsonPath("$.loyaltyProgress").value(5))
+                .andExpect(jsonPath("$.loyaltyHalfAvailable").value(true));
+    }
+
+    private String halfRewardBody(TicketFixture fix, Long customerId) {
+        return """
+                {
+                  "businessDayId": %d,
+                  "shiftId": %d,
+                  "serviceTypeId": %d,
+                  "vehicleSizeId": %d,
+                  "currency": "%s",
+                  "courtesy": false,
+                  "discountPercent": 10,
+                  "priceOverride": 1,
+                  "employeeIds": [%d],
+                  "customerId": %d,
+                  "loyaltyReward": "HALF"
+                }
+                """.formatted(fix.businessDayId(), fix.shiftId(), fix.serviceTypeId(),
+                fix.vehicleSizeId(), fix.currency(), fix.employeeId(), customerId);
+    }
+
+    @Test
     @DisplayName("should show empty profile metrics when customer has no tickets")
     void should_return_zero_metrics_when_customer_has_no_tickets() throws Exception {
         Long id = createCustomer("Cliente Nuevo Sin Historial", "899-000-9999", null);
