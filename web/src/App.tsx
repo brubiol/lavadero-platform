@@ -2818,19 +2818,13 @@ function Dashboard() {
         </div>
       </BrandHero>
 
-      {/* ─── 5-col mini KPI row ────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 12 }}>
+      {/* ─── 4-col mini KPI row ────────────────────────────────────── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
         <KpiV2
           label="Efectivo"
           value={money(data?.cashRevenue ?? 0, 'MXN')}
           tone="good"
           sub="ingreso en caja"
-        />
-        <KpiV2
-          label="Depósito"
-          value={money((data?.transferRevenue ?? 0) + (data?.cardRevenue ?? 0), 'MXN')}
-          tone="warn"
-          sub="transferencia + tarjeta"
         />
         <KpiV2
           label="Miscelánea"
@@ -3217,7 +3211,6 @@ function EndOfDayScreen() {
             {[
               { k: 'Carros', v: daily ? String(daily.carsWashed) : '—', c: '#fff' },
               { k: 'Efectivo', v: daily ? money(daily.cashRevenue, 'MXN') : '—', c: '#86efac' },
-              { k: 'Tarjeta + dep.', v: daily ? money((daily.cardRevenue ?? 0) + (daily.transferRevenue ?? 0), 'MXN') : '—', c: '#93c5fd' },
               { k: 'Salidas', v: daily ? `${totalSalidas > 0 ? '−' : ''}${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
             ].map((s) => (
               <div key={s.k} style={{ textAlign: 'right' }}>
@@ -6496,7 +6489,6 @@ function TicketWorkspace({
                 tabIndex={-1}
               >
                 <option value="CASH">Efectivo</option>
-                <option value="TRANSFER">Depósito</option>
               </select>
 
               {/* Extras chip picker. Operators cannot enter a free-form price —
@@ -7047,21 +7039,7 @@ function TicketWorkspace({
                     <SidecarLine k="Notas" v={<span className="text-[11.5px] text-white/70">{watched.notes.trim().length > 36 ? `${watched.notes.trim().slice(0, 36)}…` : watched.notes.trim()}</span>} />
                   )}
                   <div className="my-1 border-t border-dashed border-white/10" />
-                  <SidecarLine k="Pago" v={
-                    // Controlled mirror of the sr-only Forma de pago select
-                    // (which holds the RHF ref). Both write through setValue
-                    // so the form state stays in sync.
-                    <select
-                      value={watched.paymentMethod}
-                      onChange={(e) => form.setValue('paymentMethod', e.target.value as 'CASH' | 'TRANSFER', { shouldValidate: true })}
-                      disabled={watched.courtesy}
-                      className="rounded-md px-2 py-0.5 text-[12px] font-semibold text-white outline-none focus:ring-2 focus:ring-emerald-400/40"
-                      style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)' }}
-                    >
-                      <option value="CASH" style={{ color: 'var(--ink-900)' }}>Efectivo</option>
-                      <option value="TRANSFER" style={{ color: 'var(--ink-900)' }}>Depósito</option>
-                    </select>
-                  } />
+                  <SidecarLine k="Pago" v="Efectivo" />
                 </div>
 
                 {/* ── CTA ───────────────────────────────────────── */}
@@ -8547,7 +8525,6 @@ function ShiftCloseScreen() {
               <div className="rounded-xl border border-border-soft bg-ink-50/40 p-4 font-mono text-[12.5px]">
                 <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-400 font-sans">Desglose por método</p>
                 <SummaryRow k="Efectivo (tickets)" v={summary ? money(summary.cashRevenue, 'MXN') : '…'} />
-                <SummaryRow k="Depósito" v={summary ? money(summary.transferRevenue, 'MXN') : '…'} />
                 {summary?.prepaidPackagesTotal != null && summary.prepaidPackagesTotal > 0 && (
                   <SummaryRow k="Paquetes prepagados" v={money(summary.prepaidPackagesTotal, 'MXN')} />
                 )}
@@ -11651,7 +11628,6 @@ function PrepaidPackageScreen() {
             <SelectField label="Forma de pago" error={form.formState.errors.paymentMethod?.message}>
               <select {...form.register('paymentMethod')}>
                 <option value="CASH">Efectivo</option>
-                <option value="TRANSFER">Depósito</option>
               </select>
             </SelectField>
             <TextField label="Notas (opcional)" error={form.formState.errors.notes?.message}>
