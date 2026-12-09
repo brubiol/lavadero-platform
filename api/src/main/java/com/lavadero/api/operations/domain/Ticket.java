@@ -107,6 +107,10 @@ public class Ticket extends AuditedEntity {
     @Column(name = "discount_reason", length = 120)
     private String discountReason;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "loyalty_reward", length = 10)
+    private LoyaltyReward loyaltyReward;
+
     @Column(length = 500)
     private String notes;
 
@@ -218,6 +222,14 @@ public class Ticket extends AuditedEntity {
 
     public void setDiscountReason(String discountReason) {
         this.discountReason = discountReason;
+    }
+
+    public LoyaltyReward getLoyaltyReward() {
+        return loyaltyReward;
+    }
+
+    public void setLoyaltyReward(LoyaltyReward loyaltyReward) {
+        this.loyaltyReward = loyaltyReward;
     }
 
     public TicketCurrency getCurrency() {

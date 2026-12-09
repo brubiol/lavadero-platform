@@ -14,8 +14,11 @@ import com.lavadero.api.customers.domain.CustomerPackage;
 import com.lavadero.api.customers.domain.PackageStatus;
 import com.lavadero.api.customers.repository.CustomerPackageRepository;
 import com.lavadero.api.customers.repository.CustomerRepository;
+import com.lavadero.api.customers.service.LoyaltyService;
+import com.lavadero.api.customers.service.LoyaltyService.LoyaltyCard;
 import com.lavadero.api.operations.domain.BusinessDay;
 import com.lavadero.api.operations.domain.BusinessDayStatus;
+import com.lavadero.api.operations.domain.LoyaltyReward;
 import com.lavadero.api.operations.domain.PaymentMethod;
 import com.lavadero.api.operations.domain.Shift;
 import com.lavadero.api.operations.domain.ShiftStatus;
@@ -76,11 +79,12 @@ public class TicketService {
     private final CustomerRepository customers;
     private final CustomerPackageRepository customerPackages;
     private final AuditService audit;
+    private final LoyaltyService loyalty;
 
     public TicketService(TicketRepository tickets, ShiftRepository shifts, EmployeeRepository employees,
             ServiceTypeService serviceTypes, VehicleSizeService vehicleSizes, BusinessDayService businessDays,
             ServicePriceRepository servicePrices, CustomerRepository customers,
-            CustomerPackageRepository customerPackages, AuditService audit) {
+            CustomerPackageRepository customerPackages, AuditService audit, LoyaltyService loyalty) {
         this.tickets = tickets;
         this.shifts = shifts;
         this.employees = employees;
@@ -91,10 +95,15 @@ public class TicketService {
         this.customers = customers;
         this.customerPackages = customerPackages;
         this.audit = audit;
+        this.loyalty = loyalty;
     }
 
     @Transactional
     public Ticket create(CreateTicketRequest request) {
+        LoyaltyReward loyaltyReward = request.loyaltyReward();
+        if (loyaltyReward != null) {
+            request = withLoyaltyReward(request);
+        }
         BusinessDay businessDay = businessDays.get(request.businessDayId());
         Shift shift = getShift(request.shiftId());
         validateOpenBusinessContext(businessDay, shift);
@@ -112,13 +121,18 @@ public class TicketService {
         // only charges the size difference when today's car is bigger than the size
         // the package was bought for (max(0, catalog base − locked unit price)).
         CustomerPackage redeemPackage = resolveRedemption(request, courtesy, serviceType);
+        List<TicketExtra> extras = courtesy ? List.of()
+                : extrasFor(request.extraServiceTypeIds(), vehicleSize, request.currency(), businessDay);
+        BigDecimal extrasTotal = totalOf(extras);
         BigDecimal packageSurcharge = redeemPackage == null ? ZERO
                 : originalPriceAmount.subtract(redeemPackage.getUnitPrice()).max(ZERO).setScale(2, RoundingMode.HALF_UP);
+        // Add-ons are charged by the server on top of the (discounted) base, so a
+        // ticket with an extra is no longer a manual price.
         BigDecimal priceAmount = redeemPackage != null
-                ? packageSurcharge
+                ? packageSurcharge.add(extrasTotal)
                 : (!courtesy && request.priceOverride() != null && request.priceOverride().compareTo(ZERO) >= 0)
                         ? request.priceOverride().setScale(2, RoundingMode.HALF_UP)
-                        : resolved[0].add(surcharge).setScale(2, RoundingMode.HALF_UP);
+                        : resolved[0].add(surcharge).add(extrasTotal).setScale(2, RoundingMode.HALF_UP);
 
         PaymentMethod paymentMethod = courtesy ? PaymentMethod.CASH
                 : (request.paymentMethod() != null ? request.paymentMethod() : PaymentMethod.CASH);
@@ -138,9 +152,9 @@ public class TicketService {
         ticket.setSurchargeAmount(surcharge);
         ticket.setSurchargeReason(normalizeSurchargeReason(courtesy, request.surchargeReason()));
         ticket.setDiscountReason(normalizeDiscountReason(courtesy, discount, request.discountReason()));
+        ticket.setLoyaltyReward(loyaltyReward);
         ticket.replaceAssignments(assignmentsFor(request.employeeIds()));
-        ticket.replaceExtras(courtesy ? List.of()
-                : extrasFor(request.extraServiceTypeIds(), vehicleSize, request.currency(), businessDay));
+        ticket.replaceExtras(extras);
         if (request.customerId() != null) {
             // Optional at-creation customer link (loyalty punch advances automatically
             // via CustomerService.getProfile() which counts active tickets per customer).
@@ -182,7 +196,8 @@ public class TicketService {
             }
         } else if (discount.compareTo(ZERO) > 0) {
             // High discount flag — additional flag for discounts at or above threshold
-            if (discount.intValue() >= DISCOUNT_FLAG_THRESHOLD) {
+            // An earned punch-card half price is policy, not an operator decision.
+            if (discount.intValue() >= DISCOUNT_FLAG_THRESHOLD && loyaltyReward != LoyaltyReward.HALF) {
                 audit.recordFlagged("TICKET_HIGH_DISCOUNT", "TICKET", saved.getId(),
                         "Descuento de " + discount.toPlainString() + "% en ticket #" + saved.getNotaNumber(),
                         "discountPercent=" + discount.toPlainString()
@@ -273,10 +288,15 @@ public class TicketService {
         BigDecimal surcharge = courtesy ? ZERO
                 : (request.surchargeAmount() != null ? request.surchargeAmount().setScale(2, RoundingMode.HALF_UP)
                         : ticket.getSurchargeAmount());
+        boolean extrasChanged = courtesy || request.extraServiceTypeIds() != null;
+        List<TicketExtra> nextExtras = courtesy ? List.of()
+                : request.extraServiceTypeIds() != null
+                        ? extrasFor(request.extraServiceTypeIds(), vehicleSize, currency, ticket.getBusinessDay())
+                        : List.copyOf(ticket.getExtras());
         BigDecimal priceAmount = (!courtesy && request.priceOverride() != null
                 && request.priceOverride().compareTo(ZERO) >= 0)
                 ? request.priceOverride().setScale(2, RoundingMode.HALF_UP)
-                : resolved[0].add(surcharge).setScale(2, RoundingMode.HALF_UP);
+                : resolved[0].add(surcharge).add(totalOf(nextExtras)).setScale(2, RoundingMode.HALF_UP);
         BigDecimal override = (!courtesy && request.priceOverride() != null
                 && request.priceOverride().compareTo(ZERO) >= 0)
                 ? request.priceOverride().setScale(2, RoundingMode.HALF_UP) : ticket.getPriceOverride();
@@ -301,10 +321,8 @@ public class TicketService {
         if (request.employeeIds() != null) {
             ticket.replaceAssignments(assignmentsFor(request.employeeIds()));
         }
-        if (courtesy) {
-            ticket.replaceExtras(List.of());
-        } else if (request.extraServiceTypeIds() != null) {
-            ticket.replaceExtras(extrasFor(request.extraServiceTypeIds(), vehicleSize, currency, ticket.getBusinessDay()));
+        if (extrasChanged) {
+            ticket.replaceExtras(nextExtras);
         }
         String afterSnap = snapshotOf(ticket);
         String diff = beforeSnap.equals(afterSnap) ? null : "ANTES: " + beforeSnap + " | DESPUÉS: " + afterSnap;
@@ -361,6 +379,31 @@ public class TicketService {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getName() == null || auth.getName().isBlank()) return "system";
         return auth.getName();
+    }
+
+    /** Replaces client-sent pricing with the reward's own terms after checking the customer's card earned it. */
+    private CreateTicketRequest withLoyaltyReward(CreateTicketRequest r) {
+        if (r.customerId() == null) {
+            throw new IllegalArgumentException("El premio de lealtad requiere un cliente");
+        }
+        if (r.redeemCustomerPackageId() != null) {
+            throw new IllegalArgumentException("El premio de lealtad no se combina con un paquete");
+        }
+        LoyaltyCard card = loyalty.cardFor(r.customerId());
+        boolean free = r.loyaltyReward() == LoyaltyReward.FREE;
+        if (free && !card.freeAvailable()) {
+            throw new IllegalArgumentException("El cliente aun no gana el lavado gratis");
+        }
+        if (!free && !card.halfAvailable()) {
+            throw new IllegalArgumentException("El cliente ya uso su medio precio en esta tarjeta o aun no lo gana");
+        }
+        String label = free ? "Lealtad: lavado 10/10" : "Lealtad: mitad " + card.progress() + "/10";
+        return new CreateTicketRequest(r.businessDayId(), r.shiftId(), r.serviceTypeId(), r.vehicleSizeId(),
+                r.currency(), r.paymentMethod(), r.vehicleDescription(),
+                free, free ? label : null, free ? ZERO : new BigDecimal("50"),
+                r.employeeIds(), r.occurredAt(), r.internalRef(),
+                null, r.surchargeAmount(), r.surchargeReason(), free ? null : label,
+                r.notes(), r.customerId(), r.extraServiceTypeIds(), null, r.loyaltyReward());
     }
 
     private BigDecimal surchargeOf(boolean courtesy, BigDecimal raw) {
@@ -480,6 +523,10 @@ public class TicketService {
     // client. An add-on without a current price row for this vehicle is skipped
     // (the capture UI only lets the operator pick priceable extras), so a catalog
     // gap can never block saving the ticket.
+    private static BigDecimal totalOf(List<TicketExtra> extras) {
+        return extras.stream().map(TicketExtra::getAmount).reduce(ZERO, BigDecimal::add);
+    }
+
     private List<TicketExtra> extrasFor(List<Long> extraServiceTypeIds, VehicleSize vehicleSize,
             TicketCurrency currency, BusinessDay businessDay) {
         if (extraServiceTypeIds == null || extraServiceTypeIds.isEmpty()) {

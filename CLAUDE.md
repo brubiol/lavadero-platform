@@ -236,10 +236,11 @@ Never commit or paste a real API key into source, docs, frontend code, or logs. 
 | V61 | `ticket_extras` — structured, server-priced add-ons per ticket (powers the full price-math breakdown in the ticket view) |
 | V62 | Customer car-on-file (`customers.vehicle_size_id` + `vehicle_description`), `customer_packages` (size-locked prepaid washes w/ remaining balance), `tickets.customer_package_id`, employee `do_not_rehire` flag |
 | V63 | `ai_model_settings` — owner-chosen default AI provider + model (one row per tenant) |
+| V64 | `tickets.loyalty_reward` (HALF/FREE) — server-enforced punch-card rewards; half price once per 10-visit card |
 
 Numbering has intentional gaps (e.g. V42/V43/V48/V49 skipped) — not missing files.
 
-Next migration: `V64__...`
+Next migration: `V65__...`
 
 ---
 

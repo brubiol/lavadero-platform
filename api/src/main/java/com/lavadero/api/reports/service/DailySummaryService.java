@@ -34,9 +34,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.ZoneOffset;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -51,6 +50,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DailySummaryService {
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100.00");
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("America/Monterrey");
     private static final String LIVE_SOURCE = "LIVE";
 
     private final TicketRepository tickets;
@@ -282,12 +282,13 @@ public class DailySummaryService {
         return tickets.findAll(forRange(from, to), Sort.by("createdAt").ascending());
     }
 
+    // A business date is a Monterrey calendar day; a UTC window would push evening sales into tomorrow.
     public static Instant startInstant(LocalDate date) {
-        return date.atStartOfDay().toInstant(ZoneOffset.UTC);
+        return date.atStartOfDay(BUSINESS_ZONE).toInstant();
     }
 
     public static Instant endInstant(LocalDate date) {
-        return date.atTime(LocalTime.MAX).toInstant(ZoneOffset.UTC);
+        return date.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant().minusNanos(1);
     }
 
     private Specification<Ticket> forDate(LocalDate date) {

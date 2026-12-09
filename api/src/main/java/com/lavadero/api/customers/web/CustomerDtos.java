@@ -2,6 +2,7 @@ package com.lavadero.api.customers.web;
 
 import com.lavadero.api.customers.domain.Customer;
 import com.lavadero.api.customers.domain.LoyaltyStatus;
+import com.lavadero.api.customers.service.LoyaltyService.LoyaltyCard;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -44,21 +45,21 @@ public final class CustomerDtos {
             int loyaltyRewardsEarned,
             Long vehicleSizeId,
             String vehicleSizeName,
-            String vehicleDescription) {
-        /** Lightweight factory — loyalty fields default to 0. Use {@link #from(Customer, long)} on the list/profile path. */
+            String vehicleDescription,
+            boolean loyaltyHalfAvailable) {
+        /** Lightweight factory: loyalty fields default to an empty card. Use {@link #from(Customer, LoyaltyCard)} on the list path. */
         public static CustomerResponse from(Customer c) {
-            return from(c, 0L);
+            return from(c, new LoyaltyCard(0, 0, 0, false, false));
         }
 
-        /** Computes punch-card progress ({@code visits % 10}) and rewards ({@code visits / 10}). */
-        public static CustomerResponse from(Customer c, long totalVisits) {
-            int progress = (int) (totalVisits % 10);
-            int rewards = (int) (totalVisits / 10);
+        public static CustomerResponse from(Customer c, LoyaltyCard card) {
             return new CustomerResponse(c.getId(), c.getName(), c.getPhone(), c.getNotes(),
-                    c.getLoyaltyStatus(), c.isActive(), c.getCreatedAt(), c.getUpdatedAt(), progress, rewards,
+                    c.getLoyaltyStatus(), c.isActive(), c.getCreatedAt(), c.getUpdatedAt(),
+                    card.progress(), card.rewardsEarned(),
                     c.getVehicleSize() != null ? c.getVehicleSize().getId() : null,
                     c.getVehicleSize() != null ? c.getVehicleSize().getName() : null,
-                    c.getVehicleDescription());
+                    c.getVehicleDescription(),
+                    card.halfAvailable());
         }
     }
 
@@ -71,6 +72,7 @@ public final class CustomerDtos {
             BigDecimal totalSpentMxn,
             LocalDate lastVisitDate,
             int loyaltyProgress,
-            int loyaltyRewardsEarned) {
+            int loyaltyRewardsEarned,
+            boolean loyaltyHalfAvailable) {
     }
 }

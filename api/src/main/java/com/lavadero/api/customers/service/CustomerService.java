@@ -26,11 +26,14 @@ public class CustomerService {
     private final CustomerRepository customers;
     private final TicketRepository tickets;
     private final VehicleSizeService vehicleSizes;
+    private final LoyaltyService loyalty;
 
-    public CustomerService(CustomerRepository customers, TicketRepository tickets, VehicleSizeService vehicleSizes) {
+    public CustomerService(CustomerRepository customers, TicketRepository tickets, VehicleSizeService vehicleSizes,
+            LoyaltyService loyalty) {
         this.customers = customers;
         this.tickets = tickets;
         this.vehicleSizes = vehicleSizes;
+        this.loyalty = loyalty;
     }
 
     @Transactional
@@ -49,7 +52,8 @@ public class CustomerService {
         if (q == null || q.isBlank()) {
             return customers.findByActiveTrueOrderByNameAsc();
         }
-        return customers.searchActive(q.trim());
+        // Phones get typed as "899 555 0101" or "899-555-0101"; also compare digits only.
+        return customers.searchActive(q.trim(), q.replaceAll("\\D", ""));
     }
 
     /**
@@ -63,8 +67,7 @@ public class CustomerService {
         List<Customer> rows = list(q);
         return rows.stream()
                 .map((customer) -> {
-                    long visits = tickets.countByCustomerForLoyalty(customer.getId(), TicketStatus.ACTIVE);
-                    return CustomerResponse.from(customer, visits);
+                    return CustomerResponse.from(customer, loyalty.cardFor(customer.getId()));
                 })
                 .toList();
     }
@@ -93,24 +96,22 @@ public class CustomerService {
     public CustomerProfileResponse getProfile(Long id) {
         Customer customer = get(id);
 
-        long totalVisits = tickets.countByCustomerForLoyalty(id, TicketStatus.ACTIVE);
+        LoyaltyService.LoyaltyCard card = loyalty.cardFor(id);
         BigDecimal totalSpentMxn = tickets.sumSpendByCustomer(id, TicketStatus.ACTIVE, TicketCurrency.MXN);
 
         List<LocalDate> lastDates = tickets.findLastVisitDatesByCustomer(id, TicketStatus.ACTIVE, PageRequest.of(0, 1));
         LocalDate lastVisitDate = lastDates.isEmpty() ? null : lastDates.get(0);
-
-        int loyaltyProgress = (int) (totalVisits % 10);
-        int loyaltyRewardsEarned = (int) (totalVisits / 10);
 
         return new CustomerProfileResponse(
                 customer.getId(),
                 customer.getName(),
                 customer.getPhone(),
                 customer.getLoyaltyStatus(),
-                totalVisits,
+                card.totalVisits(),
                 totalSpentMxn,
                 lastVisitDate,
-                loyaltyProgress,
-                loyaltyRewardsEarned);
+                card.progress(),
+                card.rewardsEarned(),
+                card.halfAvailable());
     }
 }

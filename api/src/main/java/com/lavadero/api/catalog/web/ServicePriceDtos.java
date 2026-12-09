@@ -21,6 +21,13 @@ public final class ServicePriceDtos {
             LocalDate effectiveTo) {
     }
 
+    public record QuickUpdateServicePriceRequest(
+            @NotNull Long serviceTypeId,
+            @NotNull Long vehicleSizeId,
+            @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
+            @Pattern(regexp = "^[A-Z]{3}$") String currency) {
+    }
+
     public record UpdateServicePriceRequest(
             @DecimalMin(value = "0.01") BigDecimal amount,
             @Pattern(regexp = "^[A-Z]{3}$") String currency,

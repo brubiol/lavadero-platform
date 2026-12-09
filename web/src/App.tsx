@@ -1661,6 +1661,7 @@ type Customer = {
   active: boolean
   loyaltyProgress: number
   loyaltyRewardsEarned: number
+  loyaltyHalfAvailable?: boolean
   vehicleSizeId?: number | null
   vehicleSizeName?: string | null
   vehicleDescription?: string | null
@@ -1897,7 +1898,7 @@ function ClientesScreen() {
                       </span>
                     </div>
                   </div>
-                  <div className="cli-row__prog">
+                  <div className="cli-row__prog" title={`${LOYALTY_RULES} ⭐ = tarjetas completadas.`}>
                     <span className="cli-dots">
                       {Array.from({ length: 10 }, (_, i) => {
                         const n = i + 1
@@ -2192,6 +2193,7 @@ function ClientesScreen() {
 }
 
 // ── Lealtad (loyalty / punch-card overview) ────────────────────────
+const LOYALTY_RULES = 'Cada lavado suma 1 (también los de paquete). Al juntar 5: medio precio, 1 vez por tarjeta. El lavado 10 es gratis y empieza tarjeta nueva.'
 // ── Lealtad: 10-slot punch card matching the kit's lz-punch design.
 function LzPunchCard({ punches }: { punches: number }) {
   const tier = punches >= 10 ? 'free' : punches >= 5 ? 'half' : 'none'
@@ -2225,6 +2227,7 @@ function LzPunchCard({ punches }: { punches: number }) {
           )
         })}
       </div>
+      <p className="mt-2 text-[11.5px] text-ink-500" data-testid="loyalty-rules">{LOYALTY_RULES}</p>
     </div>
   )
 }
@@ -2510,7 +2513,7 @@ function LealtadScreen() {
                       <span className="sb"><span className="font-mono">{cliGroupPhone(c.phone)}</span></span>
                     </div>
                   </div>
-                  <div className="cli-row__prog">
+                  <div className="cli-row__prog" title={`${LOYALTY_RULES} ⭐ = tarjetas completadas.`}>
                     <span className="cli-row__count">{c.loyaltyProgress}/10</span>
                   </div>
                   <div className="cli-row__state r">
@@ -2818,19 +2821,13 @@ function Dashboard() {
         </div>
       </BrandHero>
 
-      {/* ─── 5-col mini KPI row ────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 12 }}>
+      {/* ─── 4-col mini KPI row ────────────────────────────────────── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
         <KpiV2
           label="Efectivo"
           value={money(data?.cashRevenue ?? 0, 'MXN')}
           tone="good"
           sub="ingreso en caja"
-        />
-        <KpiV2
-          label="Depósito"
-          value={money((data?.transferRevenue ?? 0) + (data?.cardRevenue ?? 0), 'MXN')}
-          tone="warn"
-          sub="transferencia + tarjeta"
         />
         <KpiV2
           label="Miscelánea"
@@ -3217,7 +3214,6 @@ function EndOfDayScreen() {
             {[
               { k: 'Carros', v: daily ? String(daily.carsWashed) : '—', c: '#fff' },
               { k: 'Efectivo', v: daily ? money(daily.cashRevenue, 'MXN') : '—', c: '#86efac' },
-              { k: 'Tarjeta + dep.', v: daily ? money((daily.cardRevenue ?? 0) + (daily.transferRevenue ?? 0), 'MXN') : '—', c: '#93c5fd' },
               { k: 'Salidas', v: daily ? `${totalSalidas > 0 ? '−' : ''}${money(totalSalidas, 'MXN')}` : '—', c: '#fda4af' },
             ].map((s) => (
               <div key={s.k} style={{ textAlign: 'right' }}>
@@ -5762,9 +5758,14 @@ function TicketWorkspace({
     const afterDiscount = pct > 0 ? base * (1 - pct / 100) : base
     const surcharge = watched.surchargeAmount !== '' && watched.surchargeAmount != null
       ? Number(watched.surchargeAmount) : 0
-    return Math.round((afterDiscount + (surcharge > 0 ? surcharge : 0)) * 100) / 100
+    const extrasTotal = Array.from(selectedExtraIds).reduce((sum, extraId) => sum + ((data.prices.data ?? []).find((price) =>
+      price.serviceTypeId === extraId &&
+      price.vehicleSizeId === Number(watched.vehicleSizeId) &&
+      price.currency === 'MXN'
+    )?.amount ?? 0), 0)
+    return Math.round((afterDiscount + (surcharge > 0 ? surcharge : 0) + extrasTotal) * 100) / 100
   }, [data.prices.data, watched.courtesy, watched.prepagoActive, watched.serviceTypeId, watched.vehicleSizeId,
-      watched.discountPercent, watched.surchargeAmount, watched.priceOverride, redeemPackage])
+      watched.discountPercent, watched.surchargeAmount, watched.priceOverride, redeemPackage, selectedExtraIds])
 
   const save = useMutation({
     mutationFn: (values: TicketFormValues) => {
@@ -5816,6 +5817,11 @@ function TicketWorkspace({
         // Redeem one wash from the customer's prepaid package. Server validates
         // ownership/size and computes the (possibly bigger-car) charge.
         redeemCustomerPackageId: redeemPackage ? redeemPackage.id : undefined,
+        // Punch-card rewards are validated and priced by the server (half once per card).
+        loyaltyReward: mode === 'edit' || prepago || redeemPackage ? undefined
+          : values.courtesy && values.courtesyReason === 'Lealtad: lavado 10/10' ? 'FREE'
+          : !values.courtesy && Number(values.discountPercent) === 50 && values.discountReason?.startsWith('Lealtad: mitad') ? 'HALF'
+          : undefined,
       }
       if (mode === 'edit' && ticket) {
         return api<Ticket>(`/api/v1/tickets/${ticket.id}`, {
@@ -5830,6 +5836,7 @@ function TicketWorkspace({
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['tickets'] })
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
       setToast(mode === 'edit' ? 'Ticket actualizado' : 'Ticket guardado')
       setLavadorQuery('')
       setTimeout(onSaved, 500)
@@ -6199,7 +6206,8 @@ function TicketWorkspace({
                 )}
                 {selectedCustomer && (() => {
                   const punches = selectedCustomer.loyaltyProgress
-                  const canHalf = punches >= 5
+                  const canHalf = selectedCustomer.loyaltyHalfAvailable === true
+                  const halfUsed = punches >= 5 && !canHalf
                   const canFree = punches >= 9
                   return (
                     <div>
@@ -6281,6 +6289,12 @@ function TicketWorkspace({
                             )
                           })()}
                         </div>
+                      )}
+                      <p className="mt-2 text-[11px] text-ink-500" data-testid="ticket-loyalty-rules">{LOYALTY_RULES}</p>
+                      {halfUsed && !canFree && (
+                        <p className="mt-2 text-[11px] text-ink-500" data-testid="ticket-loyalty-half-used">
+                          Medio precio ya usado en esta tarjeta. Sigue juntando para el lavado gratis.
+                        </p>
                       )}
                       {(canHalf || canFree) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-emerald-100 pt-2.5">
@@ -6496,7 +6510,6 @@ function TicketWorkspace({
                 tabIndex={-1}
               >
                 <option value="CASH">Efectivo</option>
-                <option value="TRANSFER">Depósito</option>
               </select>
 
               {/* Extras chip picker. Operators cannot enter a free-form price —
@@ -6538,15 +6551,9 @@ function TicketWorkspace({
 
                     const priceable = baseAmount > 0
                     const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                    // The server prices and charges picked add-ons itself; here we only
+                    // mirror them into the notes for the printed nota.
                     const recompute = (nextIds: Set<number>) => {
-                      const nextSum = allExtras
-                        .filter((x) => nextIds.has(x.service.id) && x.price != null)
-                        .reduce((s, x) => s + (x.price as number), 0)
-                      const next = nextIds.size === 0
-                        ? '' as const  // No override -> catalog price applies
-                        : baseAmount + nextSum
-                      form.setValue('priceOverride', next as number | '', { shouldValidate: true })
-
                       // Sync notes — strip prior extra markers, re-add for picked
                       const extraNames = allExtras.map((x) => x.service.name)
                       let cleanNotes = (watched.notes ?? '').trim()
@@ -7047,21 +7054,7 @@ function TicketWorkspace({
                     <SidecarLine k="Notas" v={<span className="text-[11.5px] text-white/70">{watched.notes.trim().length > 36 ? `${watched.notes.trim().slice(0, 36)}…` : watched.notes.trim()}</span>} />
                   )}
                   <div className="my-1 border-t border-dashed border-white/10" />
-                  <SidecarLine k="Pago" v={
-                    // Controlled mirror of the sr-only Forma de pago select
-                    // (which holds the RHF ref). Both write through setValue
-                    // so the form state stays in sync.
-                    <select
-                      value={watched.paymentMethod}
-                      onChange={(e) => form.setValue('paymentMethod', e.target.value as 'CASH' | 'TRANSFER', { shouldValidate: true })}
-                      disabled={watched.courtesy}
-                      className="rounded-md px-2 py-0.5 text-[12px] font-semibold text-white outline-none focus:ring-2 focus:ring-emerald-400/40"
-                      style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)' }}
-                    >
-                      <option value="CASH" style={{ color: 'var(--ink-900)' }}>Efectivo</option>
-                      <option value="TRANSFER" style={{ color: 'var(--ink-900)' }}>Depósito</option>
-                    </select>
-                  } />
+                  <SidecarLine k="Pago" v="Efectivo" />
                 </div>
 
                 {/* ── CTA ───────────────────────────────────────── */}
@@ -8547,7 +8540,6 @@ function ShiftCloseScreen() {
               <div className="rounded-xl border border-border-soft bg-ink-50/40 p-4 font-mono text-[12.5px]">
                 <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-400 font-sans">Desglose por método</p>
                 <SummaryRow k="Efectivo (tickets)" v={summary ? money(summary.cashRevenue, 'MXN') : '…'} />
-                <SummaryRow k="Depósito" v={summary ? money(summary.transferRevenue, 'MXN') : '…'} />
                 {summary?.prepaidPackagesTotal != null && summary.prepaidPackagesTotal > 0 && (
                   <SummaryRow k="Paquetes prepagados" v={money(summary.prepaidPackagesTotal, 'MXN')} />
                 )}
@@ -11651,7 +11643,6 @@ function PrepaidPackageScreen() {
             <SelectField label="Forma de pago" error={form.formState.errors.paymentMethod?.message}>
               <select {...form.register('paymentMethod')}>
                 <option value="CASH">Efectivo</option>
-                <option value="TRANSFER">Depósito</option>
               </select>
             </SelectField>
             <TextField label="Notas (opcional)" error={form.formState.errors.notes?.message}>
