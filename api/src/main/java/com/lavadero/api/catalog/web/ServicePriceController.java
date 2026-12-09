@@ -2,6 +2,7 @@ package com.lavadero.api.catalog.web;
 
 import com.lavadero.api.catalog.service.ServicePriceService;
 import com.lavadero.api.catalog.web.ServicePriceDtos.CreateServicePriceRequest;
+import com.lavadero.api.catalog.web.ServicePriceDtos.QuickUpdateServicePriceRequest;
 import com.lavadero.api.catalog.web.ServicePriceDtos.ServicePriceResponse;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -35,5 +36,10 @@ public class ServicePriceController {
     @ResponseStatus(HttpStatus.CREATED)
     public ServicePriceResponse create(@Valid @RequestBody CreateServicePriceRequest request) {
         return ServicePriceResponse.from(servicePrices.create(request));
+    }
+
+    @PostMapping("/quick-update")
+    public ServicePriceResponse quickUpdate(@Valid @RequestBody QuickUpdateServicePriceRequest request) {
+        return ServicePriceResponse.from(servicePrices.quickUpdate(request));
     }
 }

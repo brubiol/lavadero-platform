@@ -53,6 +53,14 @@ public class ServicePrice extends AuditedEntity {
         this.effectiveTo = effectiveTo;
     }
 
+    public void changeAmount(BigDecimal amount) {
+        this.amount = amount;
+    }
+
+    public void endOn(LocalDate lastDay) {
+        this.effectiveTo = lastDay;
+    }
+
     public Long getId() {
         return id;
     }

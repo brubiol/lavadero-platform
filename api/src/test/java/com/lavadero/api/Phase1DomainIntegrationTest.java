@@ -3,12 +3,14 @@ package com.lavadero.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -136,6 +138,41 @@ class Phase1DomainIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return idFrom(result);
+    }
+
+    @Test
+    void should_end_current_price_yesterday_and_start_new_one_today_when_quick_updated() throws Exception {
+        Long serviceTypeId = createServiceType("QUICK_UPD", "Quick update");
+        Long vehicleSizeId = createVehicleSize("QUICK_UPD_SZ", "Quick update size");
+        LocalDate today = LocalDate.now(ZoneId.of("America/Monterrey"));
+        mvc.perform(post("/api/v1/service-prices")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"serviceTypeId": %d, "vehicleSizeId": %d, "amount": 150.00,
+                                 "currency": "MXN", "effectiveFrom": "%s"}
+                                """.formatted(serviceTypeId, vehicleSizeId, today.minusDays(10))))
+                .andExpect(status().isCreated());
+
+        String quickUpdate = """
+                {"serviceTypeId": %d, "vehicleSizeId": %d, "amount": %s, "currency": "MXN"}
+                """;
+        mvc.perform(post("/api/v1/service-prices/quick-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(quickUpdate.formatted(serviceTypeId, vehicleSizeId, "180.00")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(180.00))
+                .andExpect(jsonPath("$.effectiveFrom").value(today.toString()));
+        mvc.perform(post("/api/v1/service-prices/quick-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(quickUpdate.formatted(serviceTypeId, vehicleSizeId, "190.00")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(190.00));
+
+        String pair = "[?(@.serviceTypeId == %d && @.vehicleSizeId == %d)]".formatted(serviceTypeId, vehicleSizeId);
+        mvc.perform(get("/api/v1/service-prices").param("effective_on", today.minusDays(1).toString()))
+                .andExpect(jsonPath("$" + pair + ".amount").value(contains(150.00)));
+        mvc.perform(get("/api/v1/service-prices").param("effective_on", today.toString()))
+                .andExpect(jsonPath("$" + pair + ".amount").value(contains(190.00)));
     }
 
     private Long createServiceType(String code, String name) throws Exception {
