@@ -5755,9 +5755,14 @@ function TicketWorkspace({
     const afterDiscount = pct > 0 ? base * (1 - pct / 100) : base
     const surcharge = watched.surchargeAmount !== '' && watched.surchargeAmount != null
       ? Number(watched.surchargeAmount) : 0
-    return Math.round((afterDiscount + (surcharge > 0 ? surcharge : 0)) * 100) / 100
+    const extrasTotal = Array.from(selectedExtraIds).reduce((sum, extraId) => sum + ((data.prices.data ?? []).find((price) =>
+      price.serviceTypeId === extraId &&
+      price.vehicleSizeId === Number(watched.vehicleSizeId) &&
+      price.currency === 'MXN'
+    )?.amount ?? 0), 0)
+    return Math.round((afterDiscount + (surcharge > 0 ? surcharge : 0) + extrasTotal) * 100) / 100
   }, [data.prices.data, watched.courtesy, watched.prepagoActive, watched.serviceTypeId, watched.vehicleSizeId,
-      watched.discountPercent, watched.surchargeAmount, watched.priceOverride, redeemPackage])
+      watched.discountPercent, watched.surchargeAmount, watched.priceOverride, redeemPackage, selectedExtraIds])
 
   const save = useMutation({
     mutationFn: (values: TicketFormValues) => {
@@ -6530,15 +6535,9 @@ function TicketWorkspace({
 
                     const priceable = baseAmount > 0
                     const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                    // The server prices and charges picked add-ons itself; here we only
+                    // mirror them into the notes for the printed nota.
                     const recompute = (nextIds: Set<number>) => {
-                      const nextSum = allExtras
-                        .filter((x) => nextIds.has(x.service.id) && x.price != null)
-                        .reduce((s, x) => s + (x.price as number), 0)
-                      const next = nextIds.size === 0
-                        ? '' as const  // No override -> catalog price applies
-                        : baseAmount + nextSum
-                      form.setValue('priceOverride', next as number | '', { shouldValidate: true })
-
                       // Sync notes — strip prior extra markers, re-add for picked
                       const extraNames = allExtras.map((x) => x.service.name)
                       let cleanNotes = (watched.notes ?? '').trim()

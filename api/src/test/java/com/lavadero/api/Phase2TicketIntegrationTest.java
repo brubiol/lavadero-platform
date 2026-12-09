@@ -2,6 +2,7 @@ package com.lavadero.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lavadero.api.audit.repository.AuditEventRepository;
 import com.lavadero.api.operations.repository.ShiftRepository;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -26,6 +28,9 @@ class Phase2TicketIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     ShiftRepository shifts;
+
+    @Autowired
+    AuditEventRepository auditEvents;
 
     @Test
     void should_create_normal_ticket_with_backend_price_and_assignments() throws Exception {
@@ -134,6 +139,39 @@ class Phase2TicketIntegrationTest extends AbstractIntegrationTest {
         mvc.perform(get("/api/v1/tickets/{id}", idFrom(result)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.notes").value("Cliente pide llantas brillosas"));
+    }
+
+    @Test
+    void should_charge_extras_on_top_of_discounted_base_without_manual_price() throws Exception {
+        Fixture fixture = fixture("T2X", LocalDate.of(2026, 7, 9), "MXN", "150.00");
+        Long waxId = createServiceType("T2X_ENCERADO", "T2X Encerado");
+        createServicePrice(waxId, fixture.vehicleSizeId(), "MXN", "60.00", LocalDate.of(2026, 7, 8).toString());
+
+        MvcResult result = mvc.perform(post("/api/v1/tickets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "businessDayId": %d,
+                                  "shiftId": %d,
+                                  "serviceTypeId": %d,
+                                  "vehicleSizeId": %d,
+                                  "currency": "MXN",
+                                  "employeeIds": [%d],
+                                  "discountPercent": 10,
+                                  "discountReason": "Cliente frecuente",
+                                  "extraServiceTypeIds": [%d]
+                                }
+                                """.formatted(fixture.businessDayId(), fixture.shiftId(), fixture.serviceTypeId(),
+                                fixture.vehicleSizeId(), fixture.employeeOneId(), waxId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.priceAmount").value(195.00))
+                .andExpect(jsonPath("$.priceOverride").doesNotExist())
+                .andExpect(jsonPath("$.extras[0].amount").value(60.00))
+                .andReturn();
+        long ticketId = idFrom(result);
+
+        assertThat(auditEvents.findAll())
+                .noneMatch(e -> "TICKET_PRICE_OVERRIDE".equals(e.getAction()) && Long.valueOf(ticketId).equals(e.getEntityId()));
     }
 
     private Fixture fixture(String prefix, LocalDate businessDate, String currency, String amount) throws Exception {

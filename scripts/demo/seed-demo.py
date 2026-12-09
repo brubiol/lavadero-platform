@@ -239,13 +239,8 @@ def create_ticket(day, bday, shift_id, shift_type, washers_today, services, size
     if rng.random() < 0.08 and size in ("CHICO", "SEDAN", "MEDIANO", "GRANDE"):
         extra = services[rng.choice(["LAV_MOTOR", "LAV_MOTOR", "ENCERADO"])]
         body["extraServiceTypeIds"] = [extra]
-        # Same as the capture screen: the server stores add-ons as lines but charges
-        # base + add-ons only through priceOverride, with a "+ Name" note.
-        base = prices.get((body["serviceTypeId"], body["vehicleSizeId"]))
-        add = prices.get((extra, body["vehicleSizeId"]))
-        if base is not None and add is not None:
-            body["priceOverride"] = base + add
-            body["notes"] = f"+ {names[extra]}"
+        # Same as the capture screen: the server prices and charges the add-on itself.
+        body["notes"] = f"+ {names[extra]}"
     if rng.random() < 0.12:
         body["customerId"] = rng.choice(customers)
     if rng.random() < 0.012:
