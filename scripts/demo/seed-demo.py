@@ -126,7 +126,7 @@ CUSTOMERS = [
     ("GERARDO CANTU", "8995550106", "Taxi"),
     ("DANIELA RIOS", "8995550107", ""),
     ("ALEJANDRO PEÑA", "8995550108", "Cliente nuevo"),
-    ("SILVIA MORALES", "8995550109", "Paga con tarjeta"),
+    ("SILVIA MORALES", "8995550109", "Cliente frecuente"),
     ("RAUL ESPINOZA", "8995550110", "Camioneta de trabajo"),
 ]
 
@@ -230,7 +230,7 @@ def create_ticket(day, bday, shift_id, shift_type, washers_today, services, size
         "businessDayId": bday, "shiftId": shift_id,
         "serviceTypeId": services[service], "vehicleSizeId": sizes[size],
         "currency": "MXN",
-        "paymentMethod": weighted([("CASH", 78), ("CARD", 13), ("TRANSFER", 9)]),
+        "paymentMethod": "CASH",
         "employeeIds": rng.sample(washers_today, k=2 if size in ("GRANDE", "PERSONAL_M") and rng.random() < 0.5 else 1),
         "vehicleDescription": f"{rng.choice(CARS)} {rng.choice(COLORS)}",
         # Vespertino opens at 14:10 (see backdate.sql), so 2 p.m. afternoon cars come after that.
@@ -386,8 +386,6 @@ def main():
         bday = post("/api/v1/business-days/open", {"businessDate": day.isoformat()})["id"]
         mat = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "MATUTINO"})["id"]
         washers_today = attendance_for_day(day, washers, salaried, rainy)
-        if day == today:
-            break  # today's tickets come from the tick job, in real time
 
         count = tickets_for(day, rainy)
         morning = round(count * 0.55)
@@ -408,10 +406,11 @@ def main():
             as_user(MANAGER)
             post("/api/v1/withdrawals", {"businessDayId": bday, "shiftId": ves, "withdrawalDate": day.isoformat(),
                                          "amount": rng.choice([1000, 1500, 2000]), "reason": "Retiro a caja fuerte"})
-        close_shift(ves)
+        if day != today:  # leave today's afternoon open for live captures during the demo
+            close_shift(ves)
         total += count
         day += timedelta(days=1)
-    log(f"{DAYS} days and {total} tickets created; today is open with no tickets yet")
+    log(f"{DAYS} days and {total} tickets created; today is filled and its afternoon shift is open")
 
     payroll(first_day, today)
 
