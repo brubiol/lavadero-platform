@@ -1794,6 +1794,9 @@ function ClientesScreen() {
       api<CustomerPackage>(`/api/v1/customers/${editing!.id}/packages`, { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['customer-packages', editing?.id] })
+      // The payment lands in the open shift: refresh the day's package list and corte.
+      queryClient.invalidateQueries({ queryKey: ['prepaid-packages'] })
+      queryClient.invalidateQueries({ queryKey: ['close-summary'] })
     },
   })
 
@@ -1987,7 +1990,12 @@ function ClientesScreen() {
                   <div className="space-y-1.5">
                     {(packagesQ.data ?? []).filter((p) => p.status === 'ACTIVE').map((p) => (
                       <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50/60 px-2.5 py-1.5">
-                        <span className="text-[12.5px] text-ink-700">{p.serviceTypeName} · {p.vehicleSizeName}</span>
+                        <span className="text-[12.5px] text-ink-700">
+                          {p.serviceTypeName} · {p.vehicleSizeName}
+                          <span className="block text-[11px] text-ink-400" data-testid="package-purchase">
+                            Cobrado {new Date(p.purchasedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })} · {money(p.amountPaid, 'MXN')} · {p.paymentMethod === 'CARD' ? 'Tarjeta' : p.paymentMethod === 'TRANSFER' ? 'Depósito' : 'Efectivo'}
+                          </span>
+                        </span>
                         <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
                           {p.remaining}/{p.washesTotal} restantes
                         </span>
@@ -2032,7 +2040,12 @@ function ClientesScreen() {
                     {buyPackage.isPending ? '…' : 'Vender'}
                   </button>
                 </div>
-                {buyPackage.error && <p className="mt-1 text-[12px] text-rose-600">{buyPackage.error.message}</p>}
+                <p className="mt-1 text-[11px] text-ink-400">Se cobra en el turno abierto: entra al corte y a las ventas del día.</p>
+                {buyPackage.error && (
+                  <p className="mt-1 text-[12px] text-rose-600">
+                    {buyPackage.error.message.includes('Open a shift') ? 'Abre un turno para cobrar el paquete.' : buyPackage.error.message}
+                  </p>
+                )}
               </div>
 
               {updateCustomer.error && (
@@ -11564,6 +11577,7 @@ function PrepaidPackageScreen() {
           <div className="tl2-page-header__eyebrow"><span className="dot" />PRE-PAGO · {effectiveBusinessDay?.businessDate ?? 'sin día'}</div>
           <h1 className="tl2-page-header__title">Paquetes prepagados</h1>
           <p className="tl2-page-header__subtitle">Vende el paquete una vez. Captura los lavados individuales como cortesía.</p>
+          <p className="mt-1 text-[12px] text-ink-500">Para que un cliente use sus lavados en tickets, véndelo desde su perfil en Clientes. Esas ventas también aparecen aquí.</p>
         </div>
         <div className="tl2-page-header__right">
           <div className="rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50/80 to-white px-4 py-3">

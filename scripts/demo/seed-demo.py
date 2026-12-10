@@ -199,13 +199,18 @@ def create_customers(services, sizes):
     ids = []
     for name, phone, notes in CUSTOMERS:
         ids.append(post("/api/v1/customers", {"name": name, "phone": phone, "notes": notes})["id"])
-    for customer_id, size in [(ids[4], "MEDIANO"), (ids[1], "GRANDE"), (ids[0], "CHICO")]:
+    log(f"{len(ids)} customers created")
+    return ids
+
+
+def buy_packages(customers, services, sizes, shift_id):
+    # Package payments are cash into the drawer, so they go into an open shift's corte.
+    for customer_id, size in [(customers[4], "MEDIANO"), (customers[1], "GRANDE"), (customers[0], "CHICO")]:
         post(f"/api/v1/customers/{customer_id}/packages",
              {"serviceTypeId": services["LAV_ASPIRADO"], "vehicleSizeId": sizes[size],
               "washesTotal": rng.choice([5, 10]), "paymentMethod": "CASH",
-              "notes": "Paquete demo"})
-    log(f"{len(ids)} customers created, 3 with prepaid packages")
-    return ids
+              "notes": "Paquete demo", "shiftId": shift_id})
+    log("3 prepaid packages sold")
 
 
 def tickets_for(day, rainy):
@@ -381,6 +386,8 @@ def main():
         bday = post("/api/v1/business-days/open", {"businessDate": day.isoformat()})["id"]
         mat = post("/api/v1/shifts/open", {"businessDayId": bday, "shiftType": "MATUTINO"})["id"]
         washers_today = attendance_for_day(day, washers, salaried, rainy)
+        if day == first_day:
+            buy_packages(customers, services, sizes, mat)
 
         count = tickets_for(day, rainy)
         morning = round(count * 0.55)

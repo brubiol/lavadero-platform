@@ -237,10 +237,11 @@ Never commit or paste a real API key into source, docs, frontend code, or logs. 
 | V62 | Customer car-on-file (`customers.vehicle_size_id` + `vehicle_description`), `customer_packages` (size-locked prepaid washes w/ remaining balance), `tickets.customer_package_id`, employee `do_not_rehire` flag |
 | V63 | `ai_model_settings` — owner-chosen default AI provider + model (one row per tenant) |
 | V64 | `tickets.loyalty_reward` (HALF/FREE) — server-enforced punch-card rewards; half price once per 10-visit card |
+| V65 | `prepaid_packages.customer_package_id` — a package bought on a customer's profile also records its sale in the open shift (corte + daily totals) |
 
 Numbering has intentional gaps (e.g. V42/V43/V48/V49 skipped) — not missing files.
 
-Next migration: `V65__...`
+Next migration: `V66__...`
 
 ---
 

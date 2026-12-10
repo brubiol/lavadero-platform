@@ -1,6 +1,7 @@
 package com.lavadero.api.operations.domain;
 
 import com.lavadero.api.common.domain.AuditedEntity;
+import com.lavadero.api.customers.domain.CustomerPackage;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -50,6 +51,10 @@ public class PrepaidPackage extends AuditedEntity {
     @Column(name = "occurred_at", nullable = false)
     private Instant occurredAt = Instant.now();
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "customer_package_id")
+    private CustomerPackage customerPackage;
+
     public PrepaidPackage() {}
 
     public PrepaidPackage(BusinessDay businessDay, Shift shift, int washesIncluded,
@@ -65,6 +70,10 @@ public class PrepaidPackage extends AuditedEntity {
         this.occurredAt = occurredAt != null ? occurredAt : Instant.now();
     }
 
+    public void linkCustomerPackage(CustomerPackage customerPackage) {
+        this.customerPackage = customerPackage;
+    }
+
     public Long getId() { return id; }
     public BusinessDay getBusinessDay() { return businessDay; }
     public Shift getShift() { return shift; }
@@ -74,4 +83,5 @@ public class PrepaidPackage extends AuditedEntity {
     public PaymentMethod getPaymentMethod() { return paymentMethod; }
     public String getNotes() { return notes; }
     public Instant getOccurredAt() { return occurredAt; }
+    public CustomerPackage getCustomerPackage() { return customerPackage; }
 }

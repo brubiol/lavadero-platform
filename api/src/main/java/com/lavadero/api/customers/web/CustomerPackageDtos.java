@@ -21,7 +21,9 @@ public final class CustomerPackageDtos {
             // the server bills washesTotal x the catalog unit price.
             @DecimalMin("0.00") BigDecimal amountPaid,
             PaymentMethod paymentMethod,
-            @Size(max = 500) String notes) {
+            @Size(max = 500) String notes,
+            // Optional — the open shift that takes the cash. When null, today's open shift.
+            Long shiftId) {
     }
 
     public record CustomerPackageResponse(

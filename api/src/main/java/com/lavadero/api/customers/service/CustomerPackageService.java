@@ -15,6 +15,7 @@ import com.lavadero.api.customers.repository.CustomerRepository;
 import com.lavadero.api.customers.web.CustomerPackageDtos.BuyPackageRequest;
 import com.lavadero.api.operations.domain.PaymentMethod;
 import com.lavadero.api.operations.domain.TicketCurrency;
+import com.lavadero.api.operations.service.PrepaidPackageService;
 import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -36,16 +37,18 @@ public class CustomerPackageService {
     private final VehicleSizeService vehicleSizes;
     private final ServicePriceRepository servicePrices;
     private final AuditService audit;
+    private final PrepaidPackageService packageSales;
 
     public CustomerPackageService(CustomerPackageRepository packages, CustomerRepository customers,
             ServiceTypeService serviceTypes, VehicleSizeService vehicleSizes, ServicePriceRepository servicePrices,
-            AuditService audit) {
+            AuditService audit, PrepaidPackageService packageSales) {
         this.packages = packages;
         this.customers = customers;
         this.serviceTypes = serviceTypes;
         this.vehicleSizes = vehicleSizes;
         this.servicePrices = servicePrices;
         this.audit = audit;
+        this.packageSales = packageSales;
     }
 
     @Transactional
@@ -62,6 +65,10 @@ public class CustomerPackageService {
         CustomerPackage saved = packages.save(new CustomerPackage(customer, serviceType, vehicleSize,
                 request.washesTotal(), unitPrice, amountPaid, TicketCurrency.MXN, paymentMethod, request.notes(),
                 Instant.now()));
+        // The payment is cash into the drawer: without this the corte would show it as sobrante.
+        if (amountPaid.signum() > 0) {
+            packageSales.recordCustomerPackageSale(saved, request.shiftId());
+        }
         audit.record("CUSTOMER_PACKAGE_BOUGHT", "CUSTOMER_PACKAGE", saved.getId(), customer.getName(),
                 request.washesTotal() + " lavados " + serviceType.getName() + " / " + vehicleSize.getName()
                         + " = $" + amountPaid.toPlainString());
